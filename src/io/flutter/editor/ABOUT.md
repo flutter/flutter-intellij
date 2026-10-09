@@ -31,7 +31,7 @@ Provides editor-level enhancements: color and icon decorations on Dart completio
 - NativeEditorNotificationProvider only shows on macOS, for local files under a project directory named `ios` or `macos`, when the `flutter.xcode.open` action is enabled for the file (an Xcode workspace or project is found in an `ios`, `.ios` or `macos` directory above it), and until its "Hide" link is clicked (then it stays hidden until the project is reopened). Clicks on its links report action events with `place=FlutterNativeEditorNotification`: "Open iOS/macOS Module in Xcode" by the registered `flutter.xcode.open` action it runs, and "Hide" as `flutter.notification.dismiss`, by the banner itself. The banner asks the action whether it's enabled, and runs it, with a copy of the action's template presentation.
 
 ## Side Effects
-- Modifies document content on save via DartAnalysisServerService to format code and organize imports (FlutterSaveActionsManager).
+- Modifies document content on save via ReformatCodeProcessor and OptimizeImportsProcessor to format code and organize imports (FlutterSaveActionsManager).
 - Injects editor notification banners and gutter line markers into the IDE UI.
 - Runs commands from editor notification panels: Pub get/upgrade/outdated and Flutter doctor (pubspec banner), and on macOS opening `ios`/`macos` project roots in Xcode (native banner, which also offers a "hide notification" action). The Android Studio option is disabled (issue #7103).
 - The platform shows color picker popups for `FlutterColorProvider` swatches, and the provider rewrites source when a color is changed from the gutter.
