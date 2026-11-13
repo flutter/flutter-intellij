@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrating `FlutterSdkUtil`, `ToolWindowBadgeUpdater`, and `AndroidEmulator` off deprecated `PropertiesComponent.setValues`, `LayeredIcon` constructor, and `ReflectionUtil.getDeclaredMethod` APIs. (#9248)
 
 ### Removed
 
