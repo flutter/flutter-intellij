@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrated test line marker and code coverage configurations away from deprecated and internal IntelliJ Platform APIs. (#9253)
 
 ### Removed
 
