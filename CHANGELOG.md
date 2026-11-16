@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrating `FlutterGeneratorPeer` SDK selector and `FlutterPluginsLibraryManager` VFS watcher off deprecated IntelliJ Platform APIs. (#9254)
 
 ### Removed
 
