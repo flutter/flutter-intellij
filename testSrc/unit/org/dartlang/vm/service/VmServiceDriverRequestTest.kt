@@ -11,14 +11,55 @@ import junit.framework.TestCase
 import org.dartlang.vm.service.consumer.Consumer
 import org.dartlang.vm.service.consumer.GetIsolatePauseEventConsumer
 import org.dartlang.vm.service.consumer.GetPerfettoCpuSamplesConsumer
+import org.dartlang.vm.service.consumer.GetSourceReportConsumer
 import org.dartlang.vm.service.consumer.PerfettoTimelineConsumer
 import org.dartlang.vm.service.element.Event
 import org.dartlang.vm.service.element.PerfettoCpuSamples
 import org.dartlang.vm.service.element.PerfettoTimeline
 import org.dartlang.vm.service.element.RPCError
 import org.dartlang.vm.service.element.Sentinel
+import org.dartlang.vm.service.element.SourceReport
+import org.dartlang.vm.service.element.SourceReportKind
 
 class VmServiceDriverRequestTest : TestCase() {
+
+  private val sourceReportConsumer = object : GetSourceReportConsumer {
+    override fun received(response: SourceReport) = Unit
+    override fun received(response: Sentinel) = Unit
+    override fun onError(error: RPCError) = Unit
+  }
+
+  fun testSourceReportSendsAlreadyCompiledLibrariesAlongsideFilters() {
+    val service = RecordingVmService()
+    val filters = listOf("package:foo/")
+    val compiled = listOf("package:foo/a.dart", "package:foo/b.dart")
+    service.getSourceReport("isolates/1", listOf(SourceReportKind.Coverage), null, null, null, true, true, filters, compiled, sourceReportConsumer)
+
+    assertEquals("getSourceReport", service.method)
+    assertSame(sourceReportConsumer, service.consumer)
+    assertEquals("isolates/1", service.params.get("isolateId").asString)
+    assertEquals(listOf("Coverage"), service.params.getAsJsonArray("reports").map { it.asString })
+    assertTrue(service.params.get("forceCompile").asBoolean)
+    assertTrue(service.params.get("reportLines").asBoolean)
+    assertEquals(filters, service.params.getAsJsonArray("libraryFilters").map { it.asString })
+    assertEquals(compiled, service.params.getAsJsonArray("librariesAlreadyCompiled").map { it.asString })
+  }
+
+  fun testSourceReportDistinguishesEmptyAndOmittedLibraries() {
+    val service = RecordingVmService()
+    val reports = listOf(SourceReportKind.Coverage)
+    service.getSourceReport("isolates/1", reports, null, null, null, null, null, null, emptyList(), sourceReportConsumer)
+    assertEquals(0, service.params.getAsJsonArray("librariesAlreadyCompiled").size())
+
+    service.getSourceReport("isolates/1", reports, null, null, null, null, null, null, null, sourceReportConsumer)
+    assertFalse(service.params.has("librariesAlreadyCompiled"))
+
+    service.getSourceReport("isolates/1", reports, null, null, null, null, null, null, sourceReportConsumer)
+    assertFalse(service.params.has("librariesAlreadyCompiled"))
+
+    service.getSourceReport("isolates/1", reports, sourceReportConsumer)
+    assertFalse(service.params.has("librariesAlreadyCompiled"))
+  }
 
   fun `test isolate pause event request`() {
     val service = RecordingVmService()

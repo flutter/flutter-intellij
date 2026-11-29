@@ -14,15 +14,21 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.io.BaseOutputReader
 import org.dartlang.vm.service.VmService
+import org.dartlang.vm.service.consumer.GetSourceReportConsumer
 import org.dartlang.vm.service.consumer.SuccessConsumer
 import org.dartlang.vm.service.consumer.VMConsumer
 import org.dartlang.vm.service.consumer.VersionConsumer
 import org.dartlang.vm.service.element.RPCError
+import org.dartlang.vm.service.element.Sentinel
+import org.dartlang.vm.service.element.SourceReport
+import org.dartlang.vm.service.element.SourceReportCoverage
+import org.dartlang.vm.service.element.SourceReportKind
 import org.dartlang.vm.service.element.Success
 import org.dartlang.vm.service.element.VM
 import org.dartlang.vm.service.element.Version
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -32,6 +38,7 @@ import org.junit.jupiter.api.Test
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -93,6 +100,58 @@ class VmServiceTest {
     assertNull(streamError.get(), "streamListen(Isolate) returned an error")
   }
 
+  @Tag("integration")
+  @Test
+  fun testLibrariesAlreadyCompiledSkipsForcedCompilation() {
+    val sdk = Path.of(findFlutterSdkHome())
+    val dart = sdk.resolve("bin/cache/dart-sdk/bin").resolve(if (SystemInfo.isWindows) "dart.exe" else "dart")
+    val fixture = Path.of("testData", "vmService", "source_report.dart").toRealPath()
+    val executed = CountDownLatch(1)
+    val wsUri = launchAndGetWsUri(
+      listOf(dart.toString(), "--enable-vm-service=0", "--pause-isolates-on-exit", fixture.toString()),
+      fixture.parent,
+      Pattern.compile("listening on (http://[^\\s]+)"),
+    ) { if (it.trim() == "executed") executed.countDown() }
+    assertTrue(executed.await(RESPONSE_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS), "The fixture should run main()")
+    val service = VmService.connect(wsUri)
+    vmService = service
+    val isolateId = awaitVM(service).isolates.single().id
+    val libraryUri = fixture.toUri().toASCIIString()
+    val unusedPrintLine = 2 // print('unused') in source_report.dart
+
+    // Forcing compilation changes the isolate, so request the exemption first.
+    val exempted = coverage(service, isolateId, libraryUri, listOf(libraryUri))
+    assertTrue(exempted.any { it.hits.isNotEmpty() }, "Expected coverage for main()")
+    assertFalse(exempted.any { unusedPrintLine in it.misses }, "The unused function should stay uncompiled")
+
+    val forced = coverage(service, isolateId, libraryUri, emptyList())
+    assertTrue(forced.any { unusedPrintLine in it.misses }, "The unused function should now have a coverage miss")
+  }
+
+  private fun coverage(
+    service: VmService, isolateId: String, libraryUri: String, compiled: List<String>
+  ): List<SourceReportCoverage> {
+    val result = CompletableFuture<SourceReport>()
+    service.getSourceReport(
+      isolateId, listOf(SourceReportKind.Coverage), null, null, null, true, true, listOf(libraryUri), compiled,
+      object : GetSourceReportConsumer {
+        override fun received(response: SourceReport) {
+          result.complete(response)
+        }
+
+        override fun received(response: Sentinel) {
+          result.completeExceptionally(AssertionError("getSourceReport returned ${response.kind}"))
+        }
+
+        override fun onError(error: RPCError) {
+          result.completeExceptionally(AssertionError("getSourceReport failed: ${error.message}"))
+        }
+      }
+    )
+    val report = result.get(RESPONSE_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+    return report.ranges.filter { report.scripts[it.scriptIndex].uri == libraryUri }.mapNotNull { it.coverage }
+  }
+
   /**
    * Launches `flutter test --machine --start-paused test/vm_service_test.dart` and parses the
    * `ws://` URI from its `test.startedProcess` machine event. `--start-paused` keeps the test
@@ -121,6 +180,16 @@ class VmServiceTest {
       listOf(flutterExecutable.toString()) + flutterArguments
     }
 
+    // Matches: {"event":"test.startedProcess",...,"vmServiceUri":"http://127.0.0.1:1234/abc=/"}
+    val vmServiceLaunchUriPattern: Pattern = Pattern.compile(
+      "\"event\"\\s*:\\s*\"test\\.startedProcess\".*?\"vmServiceUri\"\\s*:\\s*\"([^\"]+)\""
+    )
+
+    return launchAndGetWsUri(command, fixtureRoot, vmServiceLaunchUriPattern)
+  }
+
+  private fun launchAndGetWsUri(command: List<String>, fixtureRoot: Path, vmServiceLaunchUriPattern: Pattern,
+                                onOutput: (String) -> Unit = {}): String {
     val wsUri = AtomicReference<String?>()
     val uriLatch = CountDownLatch(1)
 
@@ -133,13 +202,9 @@ class VmServiceTest {
     }
     processHandler = handler
 
-    // Matches: {"event":"test.startedProcess",...,"vmServiceUri":"http://127.0.0.1:1234/abc=/"}
-    val vmServiceLaunchUriPattern: Pattern = Pattern.compile(
-      "\"event\"\\s*:\\s*\"test\\.startedProcess\".*?\"vmServiceUri\"\\s*:\\s*\"([^\"]+)\""
-    )
-
     handler.addProcessListener(object : ProcessListener {
       override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
+        onOutput(event.text)
         if (uriLatch.count == 0L) return
         val matcher = vmServiceLaunchUriPattern.matcher(event.text)
         if (matcher.find()) {
@@ -152,7 +217,7 @@ class VmServiceTest {
 
     assertTrue(
       uriLatch.await(CONNECT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS),
-      "Did not receive a VM service URI from flutter test within ${CONNECT_TIMEOUT_SECONDS}s",
+      "Did not receive a VM service URI from the process within ${CONNECT_TIMEOUT_SECONDS}s",
     )
 
     return requireNotNull(wsUri.get()) { "Failed to parse VM service URI" }
