@@ -14,10 +14,12 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.io.BaseOutputReader
 import org.dartlang.vm.service.VmService
+import org.dartlang.vm.service.consumer.GetIsolateConsumer
 import org.dartlang.vm.service.consumer.GetSourceReportConsumer
 import org.dartlang.vm.service.consumer.SuccessConsumer
 import org.dartlang.vm.service.consumer.VMConsumer
 import org.dartlang.vm.service.consumer.VersionConsumer
+import org.dartlang.vm.service.element.Isolate
 import org.dartlang.vm.service.element.RPCError
 import org.dartlang.vm.service.element.Sentinel
 import org.dartlang.vm.service.element.SourceReport
@@ -116,7 +118,7 @@ class VmServiceTest {
     val service = VmService.connect(wsUri)
     vmService = service
     val isolateId = awaitVM(service).isolates.single().id
-    val libraryUri = fixture.toUri().toASCIIString()
+    val libraryUri = awaitIsolate(service, isolateId).rootLib.uri
     val unusedPrintLine = 2 // print('unused') in source_report.dart
 
     // Forcing compilation changes the isolate, so request the exemption first.
@@ -126,6 +128,24 @@ class VmServiceTest {
 
     val forced = coverage(service, isolateId, libraryUri, emptyList())
     assertTrue(forced.any { unusedPrintLine in it.misses }, "The unused function should now have a coverage miss")
+  }
+
+  private fun awaitIsolate(service: VmService, isolateId: String): Isolate {
+    val result = CompletableFuture<Isolate>()
+    service.getIsolate(isolateId, object : GetIsolateConsumer {
+      override fun received(response: Isolate) {
+        result.complete(response)
+      }
+
+      override fun received(response: Sentinel) {
+        result.completeExceptionally(AssertionError("getIsolate returned ${response.kind}"))
+      }
+
+      override fun onError(error: RPCError) {
+        result.completeExceptionally(AssertionError("getIsolate failed: ${error.message}"))
+      }
+    })
+    return result.get(RESPONSE_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
   }
 
   private fun coverage(
