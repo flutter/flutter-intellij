@@ -78,11 +78,18 @@ Future<void> main(List<String> args) async {
   var base = options['base'] as String?;
   var strict = options['strict'] as bool;
 
+  // A missing file would be skipped, so the check would pass without checking
+  // it: the wrong directory, or a file that moved.
+  var missing = checkedPaths.where((path) => !File(path).existsSync());
+  if (missing.isNotEmpty) {
+    stderr.writeln('Checked file(s) not found: ${missing.join(', ')}\n'
+        'Run this from the repository root. If a file moved, update '
+        'checkedPaths in tool/check_urls.dart.');
+    exit(1);
+  }
+
   // Each URL, with the first checked file that contains it.
-  var urls = collectUrls((path) {
-    var file = File(path);
-    return file.existsSync() ? file.readAsStringSync() : null;
-  });
+  var urls = collectUrls((path) => File(path).readAsStringSync());
   if (base != null) {
     var known = collectUrls((path) => readFileAt(base, path));
     urls.removeWhere((url, _) => known.containsKey(url));

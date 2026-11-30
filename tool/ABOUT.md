@@ -22,7 +22,7 @@ Root tooling directory for flutter-intellij. Contains Dart scripts and shell uti
 - `test`: Tests for the root tool scripts ([`test/check_urls_test.dart`](test/check_urls_test.dart)).
 
 ## Invariants
-- Scripts in this directory are executed from either the repository root or the tool directory.
+- Scripts in this directory are executed from either the repository root or the tool directory, except `check_urls.dart`: it must be run from the repository root, and fails if a checked file is missing.
 - Tool packages use standalone Dart CLI packages (such as `args` and `http`) rather than Flutter framework dependencies.
 - URL liveness never gates an unrelated change: the presubmit bots don't run `check_urls.dart`. [`check_urls.yaml`](../.github/workflows/check_urls.yaml) runs it weekly on every URL (`--strict`, opening an issue on failure) and, on pull requests that touch a checked file, only on the URLs the change adds (`--base`).
 - `check_urls.dart`, `validate_skills.sh`, and the `plugin` tool need a Dart SDK. Only Flutter-dependent tasks (integration tests, manual testing) need a Flutter SDK; `./gradlew buildPlugin`, `test`, and `verifyPlugin` need neither.
