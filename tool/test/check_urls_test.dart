@@ -74,9 +74,12 @@ empty.url=
     });
 
     test('checks the files that the pull request workflow triggers on', () {
-      // Run from the repository root, as `dart test tool/test` does.
-      var workflow =
-          File('.github/workflows/check_urls.yaml').readAsStringSync();
+      // Tests run from the repository root or from the tool directory.
+      var file = File('.github/workflows/check_urls.yaml');
+      if (!file.existsSync()) {
+        file = File('../.github/workflows/check_urls.yaml');
+      }
+      var workflow = file.readAsStringSync();
       for (var path in checkedPaths) {
         expect(workflow, contains("- '$path'"), reason: path);
       }

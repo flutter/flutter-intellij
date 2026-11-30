@@ -108,7 +108,8 @@ Future<void> main(List<String> args) async {
   }
   print('\n${problems.join('\n')}\n');
   // Shown on the summary page of a GitHub Actions run.
-  if (Platform.environment['GITHUB_STEP_SUMMARY'] case var summary?) {
+  if (Platform.environment['GITHUB_STEP_SUMMARY'] case var summary?
+      when summary.isNotEmpty) {
     File(summary).writeAsStringSync(
       problems.map((problem) => '- $problem\n').join(),
       mode: FileMode.append,
