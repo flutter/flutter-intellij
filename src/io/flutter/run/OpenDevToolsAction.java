@@ -12,9 +12,11 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import icons.FlutterIcons;
 import io.flutter.FlutterUtils;
 import io.flutter.ObservatoryConnector;
+import io.flutter.analytics.Analytics;
 import io.flutter.devtools.DevToolsIdeFeature;
 import io.flutter.devtools.DevToolsUrl;
 import io.flutter.logging.PluginLogger;
@@ -29,6 +31,9 @@ import java.util.List;
 import java.util.Objects;
 
 public class OpenDevToolsAction extends DumbAwareAction {
+  /** The analytics id for every entry point; also the id of the Tools > Flutter menu action in {@code plugin.xml}. */
+  public static final String ID = "flutter.devtools.open"; //NON-NLS
+
   private static final @NotNull Logger LOG = PluginLogger.createLogger(OpenDevToolsAction.class);
   private static final String title = "Open Flutter DevTools in Browser";
   private @Nullable ObservatoryConnector myConnector;
@@ -71,6 +76,11 @@ public class OpenDevToolsAction extends DumbAwareAction {
     if (project == null) {
       return;
     }
+
+    // One id for every entry point; the event's place says where it was clicked. The console toolbars use instances
+    // that aren't registered with the ActionManager, so AnalyticsData.forAction(this, event) would have a null id
+    // there and the event would be dropped.
+    Analytics.report(AnalyticsData.forAction(ID, event.getPlace(), project));
 
     // This action is registered in plugin.xml with the default constructor.
     // Therefore, if a user triggers this from the IDE, even if there is a
