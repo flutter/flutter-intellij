@@ -42,7 +42,7 @@ esac
 
 case "$BOT" in
   DART_BOT|CHECK_BOT)
-    # Get packages for the grind scripts and the plugin tool. The root pubspec
+    # Get packages for the tool scripts and the plugin tool. The root pubspec
     # is a pub workspace that includes tool/plugin, so one `pub get` covers both.
     echo "dart pub get $PWD"
     dart pub get
@@ -74,15 +74,19 @@ if [ "DART_BOT" = "$BOT" ] ; then
   # Run the tests for the plugin tool.
   (cd tool/plugin; dart test/plugin_test.dart)
 
+  # Analyze and test the URL checker.
+  dart analyze tool/check_urls.dart tool/test
+  dart test tool/test
+
 elif [ "CHECK_BOT" = "$BOT" ] ; then
   # Run some validations on the repo code.
   ./bin/plugin lint
 
   # Validate agent skills.
-  dart tool/grind.dart lint-skills
+  dart run skills_lint --config tool/skills_lint.yaml
 
-  # Check plugin and documentation URLs for liveness.
-  dart tool/grind.dart check-urls
+  # URL liveness is not checked here: an outage of an external site must not
+  # fail an unrelated change. See .github/workflows/check_urls.yaml.
 
 elif [ "UNIT_TEST_BOT" = "$BOT" ] ; then
   # Run unit tests.
