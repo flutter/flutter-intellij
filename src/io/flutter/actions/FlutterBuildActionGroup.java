@@ -35,6 +35,8 @@ import java.util.concurrent.TimeUnit;
 
 public class FlutterBuildActionGroup extends DefaultActionGroup {
 
+  // On the EDT, startInConsole defers handler.startNotify() via invokeLater, so the listener
+  // below is attached before the process emits events (needed for flutter_build analytics).
   @RequiresEdt
   public static void build(@NotNull Project project,
                            @NotNull PubRoot pubRoot,
