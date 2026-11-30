@@ -22,7 +22,7 @@ Configures, launches, and manages Flutter application execution processes (Run, 
 - [`LaunchState`](LaunchState.java), with nested `LaunchState.Runner` (base program runner), `LaunchState.CreateAppCallback` (creates the `FlutterApp` for a device) and `LaunchState.RunConfig`.
 - [`MainFile`](MainFile.java)
 - [`ObservatoryFile`](ObservatoryFile.java)
-- [`OpenDevToolsAction`](OpenDevToolsAction.java)
+- [`OpenDevToolsAction`](OpenDevToolsAction.java): opens DevTools in the browser. A click in an open project reports an action event with the single id `flutter.devtools.open` (`OpenDevToolsAction.ID`), through the fail-safe wrapper in [`analytics`](../analytics/ABOUT.md). The same id is used for both `plugin.xml` registrations and for the console toolbar instances, which aren't registered with the `ActionManager`; `place` says where it was clicked (for example the main menu, Find Action, or a console toolbar).
 - [`SdkAttachConfig`](SdkAttachConfig.java): extends `SdkRunConfig` for attach sessions.
 - [`SdkFields`](SdkFields.java)
 - [`SdkRunConfig`](SdkRunConfig.java), with nested `SdkRunConfig.RecursiveDeleter`.
