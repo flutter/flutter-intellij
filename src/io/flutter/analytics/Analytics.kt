@@ -21,6 +21,7 @@ import io.flutter.run.FlutterDevice
 import io.flutter.run.FlutterLaunchMode
 import io.flutter.run.LaunchState
 import io.flutter.run.common.RunMode
+import io.flutter.run.test.TestFields
 
 /**
  * Defines standard keys for analytics data properties.
@@ -100,22 +101,38 @@ object AnalyticsConstants {
   const val DEVICE_CATEGORY_DESKTOP = "desktop"
   const val DEVICE_CATEGORY_OTHER = "other"
 
+  /** Test session fields: which tests a session runs, and whether they're integration tests. */
+  val TEST_SCOPE = StringValue("testScope")
+  val IS_INTEGRATION_TEST = BooleanValue("isIntegrationTest")
+
+  /**
+   * Test session scopes: tests in one file filtered by name (from the gutter, usually a single test or group), a whole
+   * file, or a directory.
+   */
+  const val TEST_SCOPE_NAME = "name"
+  const val TEST_SCOPE_FILE = "file"
+  const val TEST_SCOPE_DIRECTORY = "directory"
+
   /** Event type and id for one reload-on-save attempt. */
   const val HOT_RELOAD_TYPE = "hot_reload"
   const val RELOAD_ON_SAVE_ID = "reload_on_save"
 
-  /** Reload-on-save event fields. */
-  val TRIGGER = StringValue("trigger")
+  /** How an operation ended (reload-on-save and build events); an `OUTCOME_*` value. */
   val OUTCOME = StringValue("outcome")
+
+  /** Outcomes shared by reload-on-save and build events. */
+  const val OUTCOME_SUCCESS = "success"
+  const val OUTCOME_ERROR = "error"
+
+  /** Reload-on-save event fields, besides [OUTCOME]. */
+  val TRIGGER = StringValue("trigger")
   val ERROR_CODE = IntValue("errorCode")
 
   /** Reload-on-save triggers. */
   const val TRIGGER_SAVE_ACTION = "save_action"
   const val TRIGGER_DOCUMENT_SAVE = "document_save"
 
-  /** Reload-on-save outcomes. */
-  const val OUTCOME_SUCCESS = "success"
-  const val OUTCOME_ERROR = "error"
+  /** Reload-on-save outcomes, besides [OUTCOME_SUCCESS] and [OUTCOME_ERROR]. */
   const val OUTCOME_EXCEPTION = "exception"
   const val OUTCOME_SKIPPED_NOT_CONNECTED = "skipped_not_connected"
   const val OUTCOME_SKIPPED_SYNTAX_ERROR_CURRENT_FILE = "skipped_syntax_error_current_file"
@@ -156,30 +173,49 @@ object AnalyticsConstants {
   const val REASON_TAB_CREATE_FAILED = "tab_create_failed"
   const val REASON_ENGINE_NOT_READY = "engine_not_ready"
   const val REASON_LOAD_FAILED = "load_failed"
+
+  /** Build event type and id: one per `flutter build` started from the Build menu, reported when it ends. */
+  const val BUILD_TYPE = "flutter_build"
+  const val BUILD_MENU = "build_menu"
+
+  /** Build fields, besides [OUTCOME]: the target (a `FlutterBuildActionGroup.BuildType` value, e.g. `apk`) and the process exit code. */
+  val BUILD_TARGET = StringValue("buildTarget")
+  val EXIT_CODE = IntValue("exitCode")
+
+  /** Build outcomes, besides [OUTCOME_SUCCESS] (exit code 0) and [OUTCOME_ERROR] (any other exit code). */
+  const val OUTCOME_NOT_STARTED = "not_started"
 }
 
+/** An app or attach run/debug session. */
 private class SessionData(
-  type: String,
+  executorId: String?,
   mechanism: String,
   project: Project?,
-  executor: String,
-  buildMode: String?,
-  device: FlutterDevice?,
+  buildMode: String,
+  device: FlutterDevice,
   hasFlavor: Boolean?,
-) : AnalyticsData(type, mechanism, project) {
+) : AnalyticsData(sessionTypeFor(executorId), mechanism, project) {
   init {
-    add(AnalyticsConstants.EXECUTOR, executor)
-    buildMode?.let { add(AnalyticsConstants.BUILD_MODE, it) }
-    device?.let {
-      val platformType = Analytics.platformTypeFor(it)
-      add(AnalyticsConstants.PLATFORM_TYPE, platformType)
-      add(AnalyticsConstants.DEVICE_CATEGORY, Analytics.deviceCategoryFor(it))
-      // flutter_tools only detects emulators on Android and iOS; it reports false for every other device.
-      if (platformType == AnalyticsConstants.PLATFORM_TYPE_ANDROID || platformType == AnalyticsConstants.PLATFORM_TYPE_IOS) {
-        add(AnalyticsConstants.IS_EMULATOR, it.emulator())
-      }
+    add(AnalyticsConstants.EXECUTOR, Analytics.executorFor(executorId))
+    add(AnalyticsConstants.BUILD_MODE, buildMode)
+    val platformType = Analytics.platformTypeFor(device)
+    add(AnalyticsConstants.PLATFORM_TYPE, platformType)
+    add(AnalyticsConstants.DEVICE_CATEGORY, Analytics.deviceCategoryFor(device))
+    // flutter_tools only detects emulators on Android and iOS; it reports false for every other device.
+    if (platformType == AnalyticsConstants.PLATFORM_TYPE_ANDROID || platformType == AnalyticsConstants.PLATFORM_TYPE_IOS) {
+      add(AnalyticsConstants.IS_EMULATOR, device.emulator())
     }
     hasFlavor?.let { add(AnalyticsConstants.HAS_FLAVOR, it) }
+  }
+}
+
+/** A test session: which tests it runs (never the test name or path), and whether they're integration tests. */
+private class TestSessionData(executorId: String?, project: Project?, scope: TestFields.Scope, isIntegrationTest: Boolean) :
+  AnalyticsData(sessionTypeFor(executorId), AnalyticsConstants.MECHANISM_FLUTTER_TESTS, project) {
+  init {
+    add(AnalyticsConstants.EXECUTOR, Analytics.executorFor(executorId))
+    add(AnalyticsConstants.TEST_SCOPE, Analytics.testScopeFor(scope))
+    add(AnalyticsConstants.IS_INTEGRATION_TEST, isIntegrationTest)
   }
 }
 
@@ -191,6 +227,16 @@ private class ReloadOnSaveData(project: Project?, trigger: String, outcome: Stri
     durationMs?.let { add(DartAnalyticsConstants.DURATION_MS, it) }
     // Never the daemon's message, which can contain user code.
     errorCode?.let { add(AnalyticsConstants.ERROR_CODE, it) }
+  }
+}
+
+private class BuildData(project: Project?, buildTarget: String, outcome: String, exitCode: Int?, durationMs: Int?) :
+  AnalyticsData(AnalyticsConstants.BUILD_TYPE, AnalyticsConstants.BUILD_MENU, project) {
+  init {
+    add(AnalyticsConstants.BUILD_TARGET, buildTarget)
+    add(AnalyticsConstants.OUTCOME, outcome)
+    exitCode?.let { add(AnalyticsConstants.EXIT_CODE, it) }
+    durationMs?.let { add(DartAnalyticsConstants.DURATION_MS, it) }
   }
 }
 
@@ -212,6 +258,9 @@ private class EmbeddedBrowserData(project: Project?, id: String, engine: String,
     reason?.let { add(AnalyticsConstants.REASON, it) }
   }
 }
+
+private fun sessionTypeFor(executorId: String?): String =
+  if (executorId == DefaultDebugExecutor.EXECUTOR_ID) AnalyticsConstants.DEBUG_SESSION_TYPE else AnalyticsConstants.RUN_SESSION_TYPE
 
 object Analytics {
   private val PLATFORM_TYPES = setOf(
@@ -241,11 +290,11 @@ object Analytics {
   }
 
   /**
-   * Reports a run, debug or test session.
+   * Reports an app or attach run/debug session. (Test sessions use [recordTestSession].)
    *
-   * @param buildMode a `BUILD_MODE_*` value (see [buildModeFor]), or `null` when there's no build mode (tests).
-   * @param device the device an app or attach session runs on, once selected; `null` for tests.
-   * @param hasFlavor whether an app session builds a flavor; `null` for attach (`flutter attach` has no flavor) and tests.
+   * @param buildMode a `BUILD_MODE_*` value (see [buildModeFor]).
+   * @param device the device the session runs on.
+   * @param hasFlavor whether an app session builds a flavor; `null` for attach (`flutter attach` has no flavor).
    */
   @JvmStatic
   @JvmOverloads
@@ -253,22 +302,36 @@ object Analytics {
     mechanism: String,
     executor: Executor,
     project: Project?,
-    buildMode: String? = null,
-    device: FlutterDevice? = null,
+    buildMode: String,
+    device: FlutterDevice,
     hasFlavor: Boolean? = null,
   ) {
     // Fail-safe, like report: this runs during a launch, and analytics should never fail one.
     try {
-      val executorId: String? = executor.id
-      val type = if (executorId == DefaultDebugExecutor.EXECUTOR_ID) {
-        AnalyticsConstants.DEBUG_SESSION_TYPE
-      } else {
-        AnalyticsConstants.RUN_SESSION_TYPE
-      }
-      report(SessionData(type, mechanism, project, executorFor(executorId), buildMode, device, hasFlavor))
+      report(SessionData(executor.id, mechanism, project, buildMode, device, hasFlavor))
     } catch (t: Throwable) {
       // Ignored.
     }
+  }
+
+  /** Reports a test session ([AnalyticsConstants.MECHANISM_FLUTTER_TESTS]): which tests it runs. */
+  @JvmStatic
+  fun recordTestSession(executor: Executor, project: Project, fields: TestFields) {
+    // Fail-safe, like report: this runs during a launch, and analytics should never fail one.
+    try {
+      report(TestSessionData(executor.id, project, fields.scope, fields.isIntegrationTest(project)))
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /** A test scope's `TEST_SCOPE_*` value (explicit, so renaming the enum doesn't change the reported values). */
+  @VisibleForTesting
+  @JvmStatic
+  fun testScopeFor(scope: TestFields.Scope): String = when (scope) {
+    TestFields.Scope.NAME -> AnalyticsConstants.TEST_SCOPE_NAME
+    TestFields.Scope.FILE -> AnalyticsConstants.TEST_SCOPE_FILE
+    TestFields.Scope.DIRECTORY -> AnalyticsConstants.TEST_SCOPE_DIRECTORY
   }
 
   /**
@@ -329,6 +392,23 @@ object Analytics {
   @JvmStatic
   fun reportReloadOnSave(project: Project?, trigger: String, outcome: String, durationMs: Int?, errorCode: Int?) {
     report(ReloadOnSaveData(project, trigger, outcome, durationMs, errorCode))
+  }
+
+  /**
+   * Reports a `flutter build` process that ended; the outcome is derived from [exitCode].
+   *
+   * @param buildTarget the `FlutterBuildActionGroup.BuildType` value, e.g. `apk`.
+   */
+  @JvmStatic
+  fun reportBuild(project: Project?, buildTarget: String, exitCode: Int, durationMs: Int) {
+    val outcome = if (exitCode == 0) AnalyticsConstants.OUTCOME_SUCCESS else AnalyticsConstants.OUTCOME_ERROR
+    report(BuildData(project, buildTarget, outcome, exitCode, durationMs))
+  }
+
+  /** Reports a `flutter build` whose process couldn't be launched. */
+  @JvmStatic
+  fun reportBuildNotStarted(project: Project?, buildTarget: String) {
+    report(BuildData(project, buildTarget, AnalyticsConstants.OUTCOME_NOT_STARTED, null, null))
   }
 
   @JvmStatic
