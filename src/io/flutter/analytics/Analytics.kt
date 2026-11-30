@@ -179,7 +179,7 @@ private class SessionData(
   buildMode: String,
   device: FlutterDevice,
   hasFlavor: Boolean?,
-) : AnalyticsData(Analytics.sessionTypeFor(executorId), mechanism, project) {
+) : AnalyticsData(sessionTypeFor(executorId), mechanism, project) {
   init {
     add(AnalyticsConstants.EXECUTOR, Analytics.executorFor(executorId))
     add(AnalyticsConstants.BUILD_MODE, buildMode)
@@ -196,7 +196,7 @@ private class SessionData(
 
 /** A test session: which tests it runs (never the test name or path), and whether they're integration tests. */
 private class TestSessionData(executorId: String?, project: Project?, scope: TestFields.Scope, isIntegrationTest: Boolean) :
-  AnalyticsData(Analytics.sessionTypeFor(executorId), AnalyticsConstants.MECHANISM_FLUTTER_TESTS, project) {
+  AnalyticsData(sessionTypeFor(executorId), AnalyticsConstants.MECHANISM_FLUTTER_TESTS, project) {
   init {
     add(AnalyticsConstants.EXECUTOR, Analytics.executorFor(executorId))
     add(AnalyticsConstants.TEST_SCOPE, Analytics.testScopeFor(scope))
@@ -233,6 +233,9 @@ private class EmbeddedBrowserData(project: Project?, id: String, engine: String,
     reason?.let { add(AnalyticsConstants.REASON, it) }
   }
 }
+
+private fun sessionTypeFor(executorId: String?): String =
+  if (executorId == DefaultDebugExecutor.EXECUTOR_ID) AnalyticsConstants.DEBUG_SESSION_TYPE else AnalyticsConstants.RUN_SESSION_TYPE
 
 object Analytics {
   private val PLATFORM_TYPES = setOf(
@@ -296,9 +299,6 @@ object Analytics {
       // Ignored.
     }
   }
-
-  internal fun sessionTypeFor(executorId: String?): String =
-    if (executorId == DefaultDebugExecutor.EXECUTOR_ID) AnalyticsConstants.DEBUG_SESSION_TYPE else AnalyticsConstants.RUN_SESSION_TYPE
 
   /** A test scope's `TEST_SCOPE_*` value (explicit, so renaming the enum doesn't change the reported values). */
   @VisibleForTesting

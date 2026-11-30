@@ -7,6 +7,8 @@ package io.flutter.run.test;
 
 import com.intellij.execution.executors.DefaultRunExecutor;
 import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.testFramework.fixtures.impl.TempDirTestFixtureImpl;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
@@ -58,7 +60,19 @@ public class TestFieldsIntegrationTest extends BasePlatformTestCase {
 
   public void testPackageRootIsNotIntegrationTest() {
     // Running the whole package runs only test/.
-    assertFalse(TestFields.forDir(path("app")).isIntegrationTest(getProject()));
+    // Register the package as a content root so getPubRoot resolves it (PubRoot.forFile skips the directory itself).
+    final VirtualFile appDir = tmp.getFile("app");
+    assertNotNull(appDir);
+    PsiTestUtil.addContentRoot(getModule(), appDir);
+    try {
+      final TestFields fields = TestFields.forDir(path("app"));
+      assertNotNull(fields.getPubRoot(getProject()));
+      assertFalse(fields.isIntegrationTest(getProject()));
+    }
+    finally {
+      // Not via the test root disposable: tearDown deletes the temp dir before that runs.
+      PsiTestUtil.removeContentEntry(getModule(), appDir);
+    }
   }
 
   public void testMissingFileIsNotIntegrationTest() {

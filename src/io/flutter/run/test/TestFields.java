@@ -287,8 +287,9 @@ public class TestFields {
    */
   public boolean isIntegrationTest(@NotNull Project project) {
     final VirtualFile fileOrDir = getFileOrDir();
+    if (fileOrDir == null) return false;
     final PubRoot root = getPubRoot(project);
-    return fileOrDir != null && root != null && isInIntegrationTestDir(root, fileOrDir);
+    return root != null && isInIntegrationTestDir(root, fileOrDir);
   }
 
   private static boolean isInIntegrationTestDir(@NotNull PubRoot root, @NotNull VirtualFile fileOrDir) {
