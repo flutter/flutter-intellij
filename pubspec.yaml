@@ -22,3 +22,4 @@ dev_dependencies:
   # CWD, which is why that config uses "../.agents/skills". Downgrading
   # below 0.5.2 would resolve that path outside the repository.
   skills_lint: ^0.5.3
+  test: ^1.22.0

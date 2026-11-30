@@ -74,6 +74,10 @@ if [ "DART_BOT" = "$BOT" ] ; then
   # Run the tests for the plugin tool.
   (cd tool/plugin; dart test/plugin_test.dart)
 
+  # Analyze and test the URL checker.
+  dart analyze tool/check_urls.dart tool/test
+  dart test tool/test
+
 elif [ "CHECK_BOT" = "$BOT" ] ; then
   # Run some validations on the repo code.
   ./bin/plugin lint
@@ -81,8 +85,8 @@ elif [ "CHECK_BOT" = "$BOT" ] ; then
   # Validate agent skills.
   dart tool/grind.dart lint-skills
 
-  # Check plugin and documentation URLs for liveness.
-  dart tool/grind.dart check-urls
+  # URL liveness is not checked here: an outage of an external site must not
+  # fail an unrelated change. See .github/workflows/check_urls.yaml.
 
 elif [ "UNIT_TEST_BOT" = "$BOT" ] ; then
   # Run unit tests.
