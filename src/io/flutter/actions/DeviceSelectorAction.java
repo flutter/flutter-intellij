@@ -5,6 +5,7 @@
  */
 package io.flutter.actions;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
 import com.intellij.openapi.actionSystem.ActionManager;
@@ -38,10 +39,10 @@ import com.intellij.util.IconUtil;
 import com.intellij.util.ModalityUiUtil;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
-import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import icons.FlutterIcons;
 import io.flutter.FlutterBundle;
+import io.flutter.analytics.Analytics;
 import io.flutter.logging.PluginLogger;
 import io.flutter.run.FlutterDevice;
 import io.flutter.run.daemon.DeviceService;
@@ -546,7 +547,8 @@ public class DeviceSelectorAction extends AnAction implements CustomComponentAct
     this.actions = newActions;
   }
 
-  private static class SelectDeviceAction extends AnAction {
+  @VisibleForTesting
+  static class SelectDeviceAction extends AnAction {
     @NotNull private final FlutterDevice device;
 
     SelectDeviceAction(@NotNull FlutterDevice device, @NotNull Collection<FlutterDevice> devices) {
@@ -563,7 +565,11 @@ public class DeviceSelectorAction extends AnAction implements CustomComponentAct
       final Project project = e.getProject();
       final DeviceService service = project == null ? null : DeviceService.getInstance(project);
       if (service != null) {
+        final FlutterDevice previous = service.getSelectedDevice();
         service.setSelectedDevice(device);
+        // Unchanged when the device was already selected, or has just disconnected (the selection then stays as it was).
+        final boolean selectionChanged = !Objects.equals(previous, service.getSelectedDevice());
+        Analytics.reportDeviceSelected(project, e.getPlace(), device, selectionChanged);
       }
     }
 

@@ -75,16 +75,16 @@ object AnalyticsConstants {
   const val BUILD_MODE_RELEASE = "release"
 
   /**
-   * App and attach session device fields: never the device id or name. (Not `targetPlatform`: flutter_tools' own
-   * analytics use that name for target platforms like `android-arm64`.) `isEmulator` is only sent for Android and iOS,
-   * and `hasFlavor` only for app sessions.
+   * Device fields on app and attach sessions and on device selection events: never the device id or name. (Not
+   * `targetPlatform`: flutter_tools' own analytics use that name for target platforms like `android-arm64`.)
+   * `isEmulator` is only sent for Android and iOS, and `hasFlavor` only for app sessions.
    */
   val PLATFORM_TYPE = StringValue("platformType")
   val DEVICE_CATEGORY = StringValue("deviceCategory")
   val IS_EMULATOR = BooleanValue("isEmulator")
   val HAS_FLAVOR = BooleanValue("hasFlavor")
 
-  /** Session platform types: the Flutter daemon's device `platformType` values, or `other`. */
+  /** Device platform types: the Flutter daemon's device `platformType` values, or `other`. */
   const val PLATFORM_TYPE_ANDROID = "android"
   const val PLATFORM_TYPE_IOS = "ios"
   const val PLATFORM_TYPE_WEB = "web"
@@ -95,11 +95,19 @@ object AnalyticsConstants {
   const val PLATFORM_TYPE_CUSTOM = "custom"
   const val PLATFORM_TYPE_OTHER = "other"
 
-  /** Session device categories: the Flutter daemon's device `category` values, or `other`. */
+  /** Device categories: the Flutter daemon's device `category` values, or `other`. */
   const val DEVICE_CATEGORY_MOBILE = "mobile"
   const val DEVICE_CATEGORY_WEB = "web"
   const val DEVICE_CATEGORY_DESKTOP = "desktop"
   const val DEVICE_CATEGORY_OTHER = "other"
+
+  /**
+   * Device selection: the action id reported when a device is picked in the device selector menu, with the device fields
+   * above, and whether the pick changed the selected device (it doesn't when that device was already selected, or has
+   * just disconnected).
+   */
+  const val SELECT_DEVICE_ID = "flutter.device.select"
+  val SELECTION_CHANGED = BooleanValue("selectionChanged")
 
   /** Test session fields: which tests a session runs, and whether they're integration tests. */
   val TEST_SCOPE = StringValue("testScope")
@@ -186,6 +194,17 @@ object AnalyticsConstants {
   const val OUTCOME_NOT_STARTED = "not_started"
 }
 
+/** Adds the device fields shared by session and device selection events: never the device id or name. */
+private fun AnalyticsData.addDeviceFields(device: FlutterDevice) {
+  val platformType = Analytics.platformTypeFor(device)
+  add(AnalyticsConstants.PLATFORM_TYPE, platformType)
+  add(AnalyticsConstants.DEVICE_CATEGORY, Analytics.deviceCategoryFor(device))
+  // flutter_tools only detects emulators on Android and iOS; it reports false for every other device.
+  if (platformType == AnalyticsConstants.PLATFORM_TYPE_ANDROID || platformType == AnalyticsConstants.PLATFORM_TYPE_IOS) {
+    add(AnalyticsConstants.IS_EMULATOR, device.emulator())
+  }
+}
+
 /** An app or attach run/debug session. */
 private class SessionData(
   executorId: String?,
@@ -198,13 +217,7 @@ private class SessionData(
   init {
     add(AnalyticsConstants.EXECUTOR, Analytics.executorFor(executorId))
     add(AnalyticsConstants.BUILD_MODE, buildMode)
-    val platformType = Analytics.platformTypeFor(device)
-    add(AnalyticsConstants.PLATFORM_TYPE, platformType)
-    add(AnalyticsConstants.DEVICE_CATEGORY, Analytics.deviceCategoryFor(device))
-    // flutter_tools only detects emulators on Android and iOS; it reports false for every other device.
-    if (platformType == AnalyticsConstants.PLATFORM_TYPE_ANDROID || platformType == AnalyticsConstants.PLATFORM_TYPE_IOS) {
-      add(AnalyticsConstants.IS_EMULATOR, device.emulator())
-    }
+    addDeviceFields(device)
     hasFlavor?.let { add(AnalyticsConstants.HAS_FLAVOR, it) }
   }
 }
@@ -388,6 +401,26 @@ object Analytics {
   @JvmStatic
   fun hasFlavor(buildFlavor: String?, extraArgs: Array<String>): Boolean =
     !buildFlavor.isNullOrBlank() || extraArgs.any { it == "--flavor" || it.startsWith("--flavor=") }
+
+  /**
+   * Reports a device picked in the device selector menu: an action event ([AnalyticsConstants.SELECT_DEVICE_ID]) with
+   * the same device fields as app and attach sessions.
+   *
+   * @param place the place of the menu item's action event.
+   * @param selectionChanged whether the pick changed the selected device.
+   */
+  @JvmStatic
+  fun reportDeviceSelected(project: Project?, place: String, device: FlutterDevice, selectionChanged: Boolean) {
+    // Fail-safe, like report: this runs in a menu action, and analytics should never fail one.
+    try {
+      report(AnalyticsData.forAction(AnalyticsConstants.SELECT_DEVICE_ID, place, project).apply {
+        addDeviceFields(device)
+        add(AnalyticsConstants.SELECTION_CHANGED, selectionChanged)
+      })
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
 
   @JvmStatic
   fun reportReloadOnSave(project: Project?, trigger: String, outcome: String, durationMs: Int?, errorCode: Int?) {
