@@ -266,7 +266,7 @@ below.
 | Plugin verification | `./gradlew verifyPlugin` | JDK | Runs the IntelliJ Plugin Verifier on the built plugin. |
 | Integration tests | `./gradlew integration` | JDK, **Flutter SDK** | They create and run real Flutter projects. Set `FLUTTER_SDK` (`VmServiceTest` also accepts `-Dflutter.sdk` or `FLUTTER_ROOT`). Not run in CI. |
 | Plugin tool | `./bin/plugin generate`, `lint`, `deploy` | **Dart SDK** | `tool/plugin` is a Dart CLI. Run `dart pub get` at the repository root first. |
-| Grinder tasks | `dart tool/grind.dart check-urls`, `lint-skills` | **Dart SDK** | Dart scripts. Run `dart pub get` at the repository root first. |
+| URL check | `dart tool/check_urls.dart` | **Dart SDK** | Dart script. Run `dart pub get` at the repository root first. `--base=<git ref>` checks only the URLs added since that ref. |
 | Skills lint | `./tool/validate_skills.sh` | **Dart SDK** | Runs `skills_lint`. The script runs `dart pub get` itself. |
 | Try the plugin by hand | `./gradlew runIde` | JDK, **Flutter SDK** | The plugin needs a Flutter SDK, configured in the IDE, to create, run, or debug Flutter projects. Building and launching the IDE do not. |
 

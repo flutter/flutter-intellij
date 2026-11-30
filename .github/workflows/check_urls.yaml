@@ -9,15 +9,33 @@ on:
     # Run weekly every Monday at 00:00 UTC
     - cron: '0 0 * * 1'
   workflow_dispatch: # Allow manual trigger from the Actions tab
+  pull_request:
+    # Only for changes to the checked files (keep in sync with `checkedPaths` in
+    # tool/check_urls.dart; a test checks this) or to the checker itself.
+    # Because of this filter, don't make `check-changed-urls` a required check:
+    # it would block every pull request that the filter skips.
+    paths:
+      - 'src/io/flutter/FlutterBundle.properties'
+      - 'CONTRIBUTING.md'
+      - 'README.md'
+      - 'CODE_OF_CONDUCT.md'
+      - 'tool/check_urls.dart'
+      - '.github/workflows/check_urls.yaml'
 
 permissions:
   contents: read
 
 jobs:
+  # Weekly or manual: check every URL. A URL that is still unreachable after
+  # retries fails the run, and a failed scheduled run is reported in an issue.
   check-urls:
     # Skip on forks.
-    if: github.repository == 'flutter/flutter-intellij'
+    if: github.event_name != 'pull_request' && github.repository == 'flutter/flutter-intellij'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write # To open or update the issue that reports a failure.
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -33,4 +51,72 @@ jobs:
         run: dart pub get
 
       - name: Validate URLs
-        run: dart tool/grind.dart check-urls
+        # A step that times out fails, so the report below still runs. (A job
+        # that times out is cancelled, which would skip it.) The worst case, of
+        # every URL timing out on every attempt, takes about 30 minutes.
+        timeout-minutes: 45
+        run: dart tool/check_urls.dart --strict
+
+      - name: Report the failure in an issue
+        # GitHub only notifies the last person to edit the schedule of a failed
+        # scheduled run, so a failure would otherwise go unnoticed. This covers
+        # a failure of any step above, e.g. `dart pub get`.
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='[infra] Weekly URL check failed'
+          body="The weekly URL check failed: $RUN_URL
+
+          The summary of that run lists the URLs that failed, if the check got that far.
+
+          - **unreachable** links may only be down: re-run the workflow before changing anything.
+          - **broken** links: fix or remove them.
+          - If a link always works in a browser but fails here, its host rejects automated requests: add it to skippedHosts in tool/check_urls.dart."
+
+          # Reuse the open issue from an earlier failure, if there is one.
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            # Without the label if it no longer exists.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label infra ||
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+  # Pull requests: check only the URLs that the change adds, so that a broken
+  # link is caught before it merges. URLs already on the base branch are left to
+  # the weekly run, and a URL that is unreachable (e.g. the site is down) is a
+  # warning, not a failure.
+  check-changed-urls:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          # The merge commit and its parents: HEAD^1 is the base branch.
+          fetch-depth: 2
+
+      - name: Set up Dart SDK
+        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+        with:
+          sdk: stable
+
+      - name: Install dependencies
+        run: dart pub get
+
+      - name: Validate added URLs
+        run: |
+          # Without a merge commit, HEAD^1 isn't the base branch, and the check
+          # would compare against the wrong commit.
+          if ! git rev-parse --quiet --verify 'HEAD^2' > /dev/null; then
+            echo '::error::Expected HEAD to be the merge commit of the pull request.'
+            exit 1
+          fi
+          dart tool/check_urls.dart --base='HEAD^1'
