@@ -43,8 +43,9 @@ public class MostlySilentColoredProcessHandlerTest {
 
     final MostlySilentColoredProcessHandler handler = new MostlySilentColoredProcessHandler(cmd);
     try {
-      assertTrue(
-        "KillableColoredProcessHandler should enable graceful soft-kill by default",
+      assertEquals(
+        "Graceful soft-kill should be enabled only on non-Windows platforms",
+        OS.CURRENT != OS.Windows,
         handler.shouldKillProcessSoftly()
       );
       assertEquals(BaseOutputReader.Options.forMostlySilentProcess(), handler.readerOptions());
