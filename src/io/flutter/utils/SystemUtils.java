@@ -25,12 +25,11 @@ public class SystemUtils {
    * Returns a human-readable OS name and version string (for example, {@code "Linux 6.12.0"} or
    * {@code "macOS 15.1"}).
    *
-   * <p>Replaces slated-for-removal {@code SystemInfo.getOsNameAndVersion()} and avoids both the
-   * {@code @ScheduledForRemoval} {@code OS.CURRENT.version} field ({@code 253+}) and the
-   * {@code OS.CURRENT.version()} method (added in {@code 253}, absent on {@code 252}).
+   * <p>Replaces slated-for-removal {@code SystemInfo.getOsNameAndVersion()} and
+   * {@code OS.CURRENT.version}.
    */
   public static @NotNull String getOsNameAndVersion() {
-    return OS.CURRENT.name() + ' ' + System.getProperty("os.version", "unknown");
+    return OS.CURRENT.name() + ' ' + OS.CURRENT.version();
   }
 
   /**

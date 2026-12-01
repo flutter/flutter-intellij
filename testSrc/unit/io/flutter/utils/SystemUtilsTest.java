@@ -18,26 +18,11 @@ import static org.junit.Assert.assertTrue;
 public class SystemUtilsTest {
 
   @Test
-  public void getOsNameAndVersion_includesCurrentOsNameAndSystemVersion() {
-    final String expectedVersion = System.getProperty("os.version", "unknown");
+  public void getOsNameAndVersion_includesCurrentOsNameAndVersion() {
     final String actual = SystemUtils.getOsNameAndVersion();
 
     assertFalse(actual.isEmpty());
     assertTrue(actual.startsWith(OS.CURRENT.name() + " "));
-    assertEquals(OS.CURRENT.name() + " " + expectedVersion, actual);
-  }
-
-  @Test
-  public void getOsNameAndVersion_fallsBackToUnknownWhenPropertyCleared() {
-    final String originalVersion = System.getProperty("os.version");
-    try {
-      System.clearProperty("os.version");
-      assertEquals(OS.CURRENT.name() + " unknown", SystemUtils.getOsNameAndVersion());
-    }
-    finally {
-      if (originalVersion != null) {
-        System.setProperty("os.version", originalVersion);
-      }
-    }
+    assertEquals(OS.CURRENT.name() + " " + OS.CURRENT.version(), actual);
   }
 }
