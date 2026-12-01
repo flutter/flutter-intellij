@@ -7,6 +7,7 @@
 ### Removed
 
 ### Fixed
+- Build progress indicator never finishing when `flutter build` can't be started from the Build menu. (#9284)
 
 ## 99.0.0
 

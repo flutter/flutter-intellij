@@ -62,7 +62,7 @@ public class FlutterBuildActionGroup extends DefaultActionGroup {
     if (module != null) {
       final Process process = sdk.flutterBuild(pubRoot, buildType.type).startInModuleConsole(module, pubRoot::refresh, processAdapter);
       if (process == null) {
-        // TODO(pq): also call progressHelper.done() here, as the non-module branch does (https://github.com/flutter/flutter-intellij/issues/9273).
+        progressHelper.done();
         Analytics.reportBuildNotStarted(project, buildType.type);
       }
     }
