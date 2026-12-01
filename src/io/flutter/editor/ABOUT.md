@@ -27,7 +27,7 @@ Provides editor-level enhancements: color and icon decorations on Dart completio
 - FlutterSaveActionsManager acts only when format-on-save is enabled, on writable Dart files without PSI errors, in initialized projects with the Dart SDK enabled, and when the analysis server is ready. Organize imports runs only if organize-imports-on-save is also enabled.
 - FlutterReaderModeMatcher returns no opinion for `READ_ONLY` mode. Otherwise it disables reader mode (returns false) only for files under a `PubRoot` in projects with Flutter modules.
 - FlutterIconLineMarkerProvider checks icon classes against `KnownPaths`, a static map seeded with the Flutter SDK library directories for `Icons`, `IconData`, and `CupertinoIcons`. Previews are rendered with `io.flutter.utils.IconPreviewGenerator` from `.ttf` font files found via PSI resolution and directory scans. `fontPackage` specifications are not supported.
-- FlutterPubspecNotificationProvider only shows for local pubspec files that declare Flutter, and only when a Flutter SDK is configured.
+- FlutterPubspecNotificationProvider only shows for local pubspec files that declare Flutter, and only when a Flutter SDK is configured. Clicks on its links report action events with `place=FlutterPubspecNotification`: `flutter.pub.get`, `flutter.pub.upgrade` and `flutter.pub.outdated` are reported by the banner itself (through the fail-safe wrapper in [`analytics`](../analytics/ABOUT.md)), and "Flutter doctor" by the registered `flutter.doctor` action it runs.
 
 ## Side Effects
 - Modifies document content on save via DartAnalysisServerService to format code and organize imports (FlutterSaveActionsManager).

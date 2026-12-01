@@ -11,8 +11,10 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.EditorNotificationPanel;
 import com.intellij.ui.EditorNotificationProvider;
 import com.intellij.ui.HyperlinkLabel;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import icons.FlutterIcons;
 import io.flutter.FlutterUtils;
+import io.flutter.analytics.Analytics;
 import io.flutter.pub.PubRoot;
 import io.flutter.sdk.FlutterSdk;
 import io.flutter.utils.UIUtils;
@@ -45,6 +47,14 @@ public final class FlutterPubspecNotificationProvider implements EditorNotificat
   }
 
   static class FlutterPubspecActionsPanel extends EditorNotificationPanel {
+    /** The analytics place of every click on this banner's links. */
+    static final String PLACE = "FlutterPubspecNotification"; //NON-NLS
+
+    /** Analytics ids; the first two are also the ids of the Tools > Flutter menu actions in {@code plugin.xml}. */
+    static final String PUB_GET_ID = "flutter.pub.get"; //NON-NLS
+    static final String PUB_UPGRADE_ID = "flutter.pub.upgrade"; //NON-NLS
+    static final String PUB_OUTDATED_ID = "flutter.pub.outdated"; //NON-NLS
+
     @NotNull final VirtualFile myFile;
     @NotNull final Project myProject;
     @NotNull final FlutterSdk myFlutterSdk;
@@ -59,23 +69,40 @@ public final class FlutterPubspecNotificationProvider implements EditorNotificat
       icon(FlutterIcons.Flutter);
       text("Flutter commands");
 
-      // "flutter.pub.get"
-      HyperlinkLabel label = createActionLabel("Pub get", () -> runPubGet(false));
+      HyperlinkLabel label = createActionLabel("Pub get", () -> {
+        reportClick(PUB_GET_ID);
+        runPubGet(false);
+      });
       label.setToolTipText("Install referenced packages");
 
-      // "flutter.pub.upgrade"
-      label = createActionLabel("Pub upgrade", () -> runPubGet(true));
+      label = createActionLabel("Pub upgrade", () -> {
+        reportClick(PUB_UPGRADE_ID);
+        runPubGet(true);
+      });
       label.setToolTipText("Upgrade referenced packages to the latest versions");
 
-     // "flutter.pub.outdated"
-      label = createActionLabel("Pub outdated", this::runPubOutdated);
+      label = createActionLabel("Pub outdated", () -> {
+        reportClick(PUB_OUTDATED_ID);
+        runPubOutdated();
+      });
       label.setToolTipText("Analyze packages to determine which ones can be upgraded");
 
       if (myLinksPanel != null) {
         myLinksPanel.add(new JSeparator(SwingConstants.VERTICAL));
       }
+      // Runs the registered action, which reports its own event with this panel's action place.
       label = createActionLabel("Flutter doctor", "flutter.doctor");
       label.setToolTipText("Validate installed tools and their versions");
+    }
+
+    /** The place passed to the "Flutter doctor" action, so its event is attributed to this banner like the others. */
+    @Override
+    protected @NotNull String getActionPlace() {
+      return PLACE;
+    }
+
+    private void reportClick(@NotNull String id) {
+      Analytics.report(AnalyticsData.forAction(id, PLACE, myProject));
     }
 
     private void runPubGet(boolean upgrade) {
