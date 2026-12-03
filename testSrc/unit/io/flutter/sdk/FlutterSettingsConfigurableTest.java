@@ -73,6 +73,7 @@ public class FlutterSettingsConfigurableTest extends BasePlatformTestCase {
       assertEquals(AnalyticsConstants.SETTING_VERBOSE_LOGGING, event.getId());
       assertEquals(AnalyticsConstants.SETTINGS_CHANGE_TYPE, event.getData().get("type"));
       assertEquals(Boolean.FALSE, event.getData().get("enabled"));
+      assertSame(getProject(), event.getProject());
     }
     finally {
       page.disposeUIResources();
