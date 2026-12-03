@@ -40,6 +40,7 @@ import icons.FlutterIcons;
 import io.flutter.FlutterBundle;
 import io.flutter.FlutterConstants;
 import io.flutter.FlutterMessages;
+import io.flutter.analytics.Analytics;
 import io.flutter.font.FontPreviewProcessor;
 import io.flutter.pub.PubRoot;
 import io.flutter.pub.PubRoots;
@@ -59,10 +60,12 @@ import javax.swing.plaf.basic.BasicComboBoxEditor;
 import javax.swing.text.JTextComponent;
 import java.awt.datatransfer.StringSelection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
-// Note: when updating the settings here, update FlutterSearchableOptionContributor as well.
+// Note: when updating the settings here, update FlutterSearchableOptionContributor as well, and the reported settings in
+// io.flutter.analytics.Analytics.settingValues.
 
 public class FlutterSettingsConfigurable implements SearchableConfigurable {
 
@@ -263,6 +266,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
     }
 
     final FlutterSettings settings = FlutterSettings.getInstance();
+    final Map<String, Boolean> oldSettingValues = Analytics.settingValues(settings);
     final String oldFontPackages = settings.getFontPackages();
     settings.setReloadOnSave(myHotReloadOnSaveCheckBox.isSelected());
     settings.setFormatCodeOnSave(myFormatCodeOnSaveCheckBox.isSelected());
@@ -279,6 +283,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
     settings.setFontPackages(myFontPackagesTextArea.getText());
     settings.setEnableJcefBrowser(myEnableJcefBrowserCheckBox.isSelected());
     settings.setFilePathLoggingEnabled(myEnableFilePathLogging.isSelected());
+    Analytics.reportSettingsChanges(myProject, oldSettingValues, Analytics.settingValues(settings));
 
     reset(); // because we rely on remembering initial state
     checkFontPackages(settings.getFontPackages(), oldFontPackages);
