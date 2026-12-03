@@ -13,6 +13,82 @@ import junit.framework.TestCase
 
 class VmServiceDriverElementTest : TestCase() {
 
+  fun testSourceReportRangeBranchCoverage() {
+    val range = SourceReportRange(JsonObject().apply {
+      add("branchCoverage", JsonObject().apply {
+        add("hits", JsonArray().apply { add(5) })
+        add("misses", JsonArray().apply { add(8) })
+      })
+    })
+
+    assertEquals(listOf(5), range.branchCoverage.hits)
+    assertEquals(listOf(8), range.branchCoverage.misses)
+    assertNull(range.error)
+  }
+
+  fun testSourceReportRangeCompilationError() {
+    val range = SourceReportRange(JsonObject().apply {
+      add("error", JsonObject().apply {
+        addProperty("type", "@Error")
+        addProperty("id", "objects/42")
+        addProperty("message", "Undefined name 'missing'")
+      })
+    })
+
+    assertEquals("objects/42", range.error.id)
+    assertEquals("Undefined name 'missing'", range.error.message)
+    assertNull(range.branchCoverage)
+  }
+
+  fun testFinalizerKindsOnInstancesAndReferences() {
+    for (kind in listOf(InstanceKind.Finalizer, InstanceKind.NativeFinalizer, InstanceKind.FinalizerEntry)) {
+      val json = JsonObject().apply { addProperty("kind", kind.name) }
+      assertEquals(kind, Instance(json).kind)
+      assertEquals(kind, InstanceRef(json).kind)
+    }
+  }
+
+  fun testFinalizerReferences() {
+    val finalizer = instanceWithReferences("Finalizer", "callback", "allEntries", "collectedEntries")
+    assertEquals("objects/callback", finalizer.callback?.id)
+    assertEquals("objects/allEntries", finalizer.allEntries?.id)
+    assertEquals("objects/collectedEntries", finalizer.collectedEntries?.id)
+
+    val native = instanceWithReferences("NativeFinalizer", "callbackAddress")
+    assertEquals("objects/callbackAddress", native.callbackAddress?.id)
+
+    val entry = instanceWithReferences("FinalizerEntry", "value", "token", "detach", "finalizer", "next")
+    assertEquals("objects/value", entry.value?.id)
+    assertEquals("objects/token", entry.token?.id)
+    assertEquals("objects/detach", entry.detach?.id)
+    assertEquals("objects/finalizer", entry.finalizer?.id)
+    assertEquals("objects/next", entry.next?.id)
+  }
+
+  fun testFinalizerReferencesAreOptional() {
+    val instance = instanceWithReferences("PlainInstance")
+    assertNull(instance.callback)
+    assertNull(instance.callbackAddress)
+    assertNull(instance.allEntries)
+    assertNull(instance.collectedEntries)
+    assertNull(instance.value)
+    assertNull(instance.token)
+    assertNull(instance.detach)
+    assertNull(instance.finalizer)
+    assertNull(instance.next)
+  }
+
+  private fun instanceWithReferences(kind: String, vararg fields: String): Instance {
+    val json = JsonObject().apply { addProperty("kind", kind) }
+    for (field in fields) {
+      json.add(field, JsonObject().apply {
+        addProperty("type", "@Instance")
+        addProperty("id", "objects/$field")
+      })
+    }
+    return Instance(json)
+  }
+
   fun `test deprecated TypeRef kind remains decodable`() {
     val json = JsonObject().apply {
       addProperty("kind", "TypeRef")

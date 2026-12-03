@@ -41,6 +41,12 @@ public enum InstanceKind {
    */
   Double,
 
+  /** An instance of the Dart class Finalizer. */
+  Finalizer,
+
+  /** An entry registered with a finalizer. */
+  FinalizerEntry,
+
   Float32List,
 
   /**
@@ -92,6 +98,9 @@ public enum InstanceKind {
    * An instance of the Dart class MirrorReference.
    */
   MirrorReference,
+
+  /** An instance of the Dart class NativeFinalizer. */
+  NativeFinalizer,
 
   /**
    * null instance.
