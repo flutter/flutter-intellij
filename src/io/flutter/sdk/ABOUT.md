@@ -20,7 +20,7 @@ Manages the configuration, discovery, and path resolution for the Flutter SDK an
 - [`FlutterSdkUtil`](FlutterSdkUtil.java)
 - [`FlutterSdkVersion`](FlutterSdkVersion.java)
 - [`FlutterSearchableOptionContributor`](FlutterSearchableOptionContributor.java): makes the Flutter settings page searchable.
-- [`FlutterSettingsConfigurable`](FlutterSettingsConfigurable.java) (+ [`.form`](FlutterSettingsConfigurable.form)): the Flutter settings page; values are persisted through [`FlutterSettings`](../settings/FlutterSettings.java).
+- [`FlutterSettingsConfigurable`](FlutterSettingsConfigurable.java) (+ [`.form`](FlutterSettingsConfigurable.form)): the Flutter settings page; values are persisted through [`FlutterSettings`](../settings/FlutterSettings.java). `apply` reports an analytics event for each reported setting it changed (`Analytics.reportSettingsChanges`; see [`analytics`](../analytics/ABOUT.md) for which settings are covered).
 - [`XcodeUtils`](XcodeUtils.java)
 
 ## Invariants
