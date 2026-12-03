@@ -12,12 +12,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.execution.ExecutionException;
 import com.intellij.ide.util.PropertiesComponent;
+import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ApplicationNamesInfo;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
+import com.intellij.openapi.util.Condition;
+import com.intellij.openapi.util.Conditions;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -101,6 +104,15 @@ public class FlutterSdkUtil {
    * Adds the current path and other known paths to the combo, most recently used first.
    */
   public static void addKnownSDKPathsToCombo(@NotNull JComboBox combo) {
+    addKnownSDKPathsToCombo(combo, Conditions.alwaysFalse());
+  }
+
+  /**
+   * Adds the current path and other known paths to the combo, most recently used first. The paths are looked up in the
+   * background and the combo is updated later; that update is skipped if {@code expired} holds by then (for example
+   * because the combo's owner was disposed).
+   */
+  public static void addKnownSDKPathsToCombo(@NotNull JComboBox combo, @NotNull Condition<?> expired) {
     // First, get the current path from the combo box on the EDT.
     final Object initialItem = combo.getEditor().getItem();
     final String currentPath = initialItem != null ? initialItem.toString().trim() : "";
@@ -154,8 +166,14 @@ public class FlutterSdkUtil {
         else if (combo.getSelectedIndex() == -1 && combo.getItemCount() > 0) {
           combo.setSelectedIndex(0);
         }
-      }, modalityState);
+      }, modalityState, o -> isApplicationDisposed() || expired.value(null));
     });
+  }
+
+  /** What a plain {@code invokeLater} checks before it runs a queued update. */
+  private static boolean isApplicationDisposed() {
+    final Application application = ApplicationManager.getApplication();
+    return application == null || application.isDisposed();
   }
 
   @NotNull

@@ -8,6 +8,7 @@
 
 ### Fixed
 - Build progress indicator never finishing when `flutter build` can't be started from the Build menu. (#9284)
+- Flutter settings page updating its SDK list and running `flutter --version` after it's closed.
 
 ## 99.0.0
 
