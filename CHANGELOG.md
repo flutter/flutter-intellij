@@ -8,6 +8,7 @@
 
 ### Fixed
 - Build progress indicator never finishing when `flutter build` can't be started from the Build menu. (#9284)
+- A closed project being kept in memory for up to 20 seconds while waiting for the Dart Tooling Daemon to start.
 
 ## 99.0.0
 
