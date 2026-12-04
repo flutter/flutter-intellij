@@ -29,6 +29,7 @@ import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.messages.MessageBusConnection;
+import io.flutter.analytics.Analytics;
 import io.flutter.android.IntelliJAndroidSdk;
 import io.flutter.dart.DtdUtils;
 import io.flutter.devtools.DevToolsExtensionsViewFactory;
@@ -227,6 +228,11 @@ public class FlutterInitializer extends FlutterProjectActivity {
     showAndroidStudioBotNotification(project);
 
     setUpDtdAnalytics(project);
+
+    if (hasFlutterModule) {
+      // Reported once the project's Dart Tooling Daemon connection is up: it delivers analytics events.
+      Analytics.reportSettingsSnapshotWhenReady(project);
+    }
   }
 
   private void setUpDtdAnalytics(Project project) {
