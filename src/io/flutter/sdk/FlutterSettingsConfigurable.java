@@ -96,6 +96,12 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
   private final @NotNull Project myProject;
 
   private boolean ignoringSdkChanges = false;
+
+  /**
+   * Whether the page was disposed since it was last reset: work it scheduled before then is skipped or cancelled.
+   * ({@link #reset()} clears it, in case the platform shows the same instance again.)
+   */
+  private volatile boolean myUiDisposed = false;
   private String fullVersionString;
   private FlutterSdkVersion previousSdkVersion;
 
@@ -286,6 +292,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
   // Reset is run when opening settings, clicking cancel, or right after apply.
   @Override
   public void reset() {
+    myUiDisposed = false;
     final FlutterSdk sdk = FlutterSdk.getFlutterSdk(myProject);
     resetSdkSelection(sdk);
 
@@ -318,7 +325,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
     try {
       ignoringSdkChanges = true;
       mySdkCombo.getEditor().setItem(FileUtil.toSystemDependentName(path));
-      FlutterSdkUtil.addKnownSDKPathsToCombo(mySdkCombo);
+      FlutterSdkUtil.addKnownSDKPathsToCombo(mySdkCombo, o -> myUiDisposed);
     }
     finally {
       ignoringSdkChanges = false;
@@ -367,12 +374,21 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
 
     final ModalityState modalityState = ModalityState.current();
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
+      if (myUiDisposed) return;
+
       // "flutter --version" can take a long time on a slow network.
       final Process process = sdk.flutterVersion().start();
       if (process == null) {
         return;
       }
       activeVersionProcess.set(process);
+      if (myUiDisposed) {
+        // Disposed while the process was starting, so disposeUIResources() couldn't cancel it. Destroy this process
+        // only: a newer lookup may have replaced it as the active one.
+        activeVersionProcess.compareAndSet(process, null);
+        process.destroy();
+        return;
+      }
 
       final ColoredProcessHandler handler = new ColoredProcessHandler(process, null);
       final CapturingProcessAdapter listener = new CapturingProcessAdapter();
@@ -395,6 +411,8 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
 
   @Override
   public void disposeUIResources() {
+    // Set before cancelling, so that a version lookup that's just starting cancels itself.
+    myUiDisposed = true;
     cancelActiveVersionProcess();
   }
 
