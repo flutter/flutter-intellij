@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrating OS version lookup and process termination handlers off scheduled-for-removal platform APIs. (#9206)
 
 ### Removed
 
