@@ -23,13 +23,18 @@ public class DtdUtils {
       return CompletableFuture.completedFuture(dtdService);
     }
 
-    return WAITERS.computeIfAbsent(project, p -> {
+    final CompletableFuture<DartToolingDaemonService> waiter = WAITERS.computeIfAbsent(project, p -> {
       CompletableFuture<DartToolingDaemonService> readyService = new CompletableFuture<>();
 
       final ScheduledExecutorService scheduler = AppExecutorUtil.getAppScheduledExecutorService();
 
       final ScheduledFuture<?> poll = scheduler.scheduleWithFixedDelay(() -> {
         if (readyService.isDone()) return;
+        if (project.isDisposed()) {
+          // Stop polling and drop the project from WAITERS now, rather than hold on to it until the timeout.
+          readyService.completeExceptionally(new Exception("Project was disposed while waiting for DTD websocket to start"));
+          return;
+        }
         if (dtdService.getWebSocketReady()) {
           readyService.complete(dtdService);
         }
@@ -42,20 +47,19 @@ public class DtdUtils {
       readyService.whenComplete((s, t) -> {
         poll.cancel(false);
         timeout.cancel(false);
-        // Remove from waiters when done.
-        // We use the scheduler to ensure this runs after computeIfAbsent returns,
-        // in case readyService was completed synchronously inside computeIfAbsent.
-        // Although with the check above, synchronous completion here is unlikely,
-        // it's safer to be async or just rely on the fact that polling completes it async.
-        // If polling completes it, we are on a different thread, so computeIfAbsent is definitely done.
-        // If timeout completes it, we are on a different thread.
-        // So direct removal is safe IF completion happens async.
-        // The only sync completion risk is if we checked again inside and completed.
-        // But we don't check inside synchronously anymore (only in poll).
+        // Remove from waiters when done. This has no effect if the first poll (which has no delay) completed
+        // readyService before this callback was registered: the callback then runs right here, inside
+        // computeIfAbsent, before the entry exists. The check after computeIfAbsent covers that case.
         WAITERS.remove(project);
       });
 
       return readyService;
     });
+
+    // See the comment in whenComplete above: a waiter that completed inside computeIfAbsent is still in the map.
+    if (waiter.isDone()) {
+      WAITERS.remove(project, waiter);
+    }
+    return waiter;
   }
 }
