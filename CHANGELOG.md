@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrating `RunConfigurationProducer` constructors, `SkipDefaultValuesSerializationFilters`, and `FilenameIndex.getFilesByName` off deprecated APIs. (#9210)
 
 ### Removed
 
