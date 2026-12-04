@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrating direct `AnAction` invocations to `ActionUtil`, `ActionPlaces.isMainMenuOrActionSearch` to `AnActionEvent` UI-kind predicates, and `MessagesService` to `Messages.showDialog`. (#9208)
 
 ### Removed
 
