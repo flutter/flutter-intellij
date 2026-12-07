@@ -30,6 +30,7 @@ Key files:
 - Executes `flutter create` as a subprocess during module creation, generating files on disk. `runFlutterCreateWithProgress` first disables the Gradle project migration notification.
 - Modifies IntelliJ project configuration (adds an uncommitted 'Dart SDK' project library reference, commits newly created modules).
 - `commitModule` records the SDK path through `FlutterSdkUtil.updateKnownSdkPaths`.
+- `commitModule` reports the project wizard analytics event (`Analytics.reportProjectCreated`; see [`analytics`](../analytics/ABOUT.md)) once `flutter create` has succeeded and the module is committed. A failed creation reports nothing.
 - `validate()` deletes the destination project directory when settings validation fails.
 - Changes the IDE view (switches to ProjectViewPane) after project creation. `FlutterModuleUtils.autoShowMain` then opens `PubRoot.getFileToOpen()` (`lib/main.dart`, or else the first child of `lib/`). It looks the file up on a pooled thread and opens it once the IDE is in smart mode.
 - `FlutterGeneratorPeer.fillSdkCache` queries the SDK's configured platforms on a background thread at startup and on SDK combo box actions. Editing the path text only triggers `validate()`.

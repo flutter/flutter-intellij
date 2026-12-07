@@ -11,6 +11,7 @@ import com.intellij.execution.Executor
 import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Key
 import com.jetbrains.lang.dart.analytics.Analytics as DartAnalytics
 import com.jetbrains.lang.dart.analytics.AnalyticsConstants as DartAnalyticsConstants
 import com.jetbrains.lang.dart.analytics.AnalyticsData
@@ -18,11 +19,13 @@ import com.jetbrains.lang.dart.analytics.BooleanValue
 import com.jetbrains.lang.dart.analytics.IntValue
 import com.jetbrains.lang.dart.analytics.StringValue
 import io.flutter.dart.DtdUtils
+import io.flutter.module.FlutterProjectType
 import io.flutter.run.FlutterDevice
 import io.flutter.run.FlutterLaunchMode
 import io.flutter.run.LaunchState
 import io.flutter.run.common.RunMode
 import io.flutter.run.test.TestFields
+import io.flutter.sdk.FlutterCreateAdditionalSettings
 import io.flutter.sdk.FlutterSdk
 import io.flutter.settings.FlutterSettings
 import java.util.concurrent.CompletableFuture
@@ -227,6 +230,34 @@ object AnalyticsConstants {
    */
   const val SETTINGS_TYPE = "flutter_settings"
   const val SETTINGS_SNAPSHOT = "snapshot"
+
+  /**
+   * Project wizard event type and id: one per project or module that the New Flutter Project wizard created (after
+   * `flutter create` succeeded; a failed creation reports nothing). The type and [TEMPLATE] aren't Flutter-specific, so
+   * another wizard's event can share them.
+   */
+  const val PROJECT_WIZARD_TYPE = "project_wizard"
+  const val FLUTTER_CREATE = "flutter_create"
+
+  /**
+   * Project wizard fields: the template (a `TEMPLATE_*` value), and the `--platforms` value passed to `flutter create`
+   * (comma-separated in a fixed order, e.g. `android,ios,web`; not sent for templates that take no platforms).
+   */
+  val TEMPLATE = StringValue("template")
+  val PLATFORMS = StringValue("platforms")
+
+  /**
+   * Project wizard templates: the `flutter create` template, `empty` for an app created with `--empty`, or `other` for
+   * a project type the wizard doesn't normally offer.
+   */
+  const val TEMPLATE_APP = "app"
+  const val TEMPLATE_PLUGIN = "plugin"
+  const val TEMPLATE_PACKAGE = "package"
+  const val TEMPLATE_MODULE = "module"
+  const val TEMPLATE_SKELETON = "skeleton"
+  const val TEMPLATE_PLUGIN_FFI = "plugin_ffi"
+  const val TEMPLATE_EMPTY = "empty"
+  const val TEMPLATE_OTHER = "other"
 }
 
 /** Adds the device fields shared by session and device selection events: never the device id or name. */
@@ -304,6 +335,15 @@ private class SettingsSnapshotData(project: Project?, values: Map<String, Boolea
   }
 }
 
+/** A project or module created by the New Flutter Project wizard: never its name, location, description or organization. */
+private class ProjectCreationData(project: Project, template: String, platforms: String?) :
+  AnalyticsData(AnalyticsConstants.PROJECT_WIZARD_TYPE, AnalyticsConstants.FLUTTER_CREATE, project) {
+  init {
+    add(AnalyticsConstants.TEMPLATE, template)
+    platforms?.let { add(AnalyticsConstants.PLATFORMS, it) }
+  }
+}
+
 private class WidgetPreviewData(project: Project?, id: String, reason: String?) :
   AnalyticsData(AnalyticsConstants.WIDGET_PREVIEW_TYPE, id, project) {
   init {
@@ -343,6 +383,9 @@ object Analytics {
     AnalyticsConstants.DEVICE_CATEGORY_WEB,
     AnalyticsConstants.DEVICE_CATEGORY_DESKTOP,
   )
+
+  /** The project wizard event of a new project that hasn't opened yet (see [reportProjectCreated]). */
+  private val PENDING_PROJECT_CREATION = Key.create<AnalyticsData>("flutter.analytics.pendingProjectCreation")
 
   @JvmStatic
   fun report(data: AnalyticsData) {
@@ -536,13 +579,86 @@ object Analytics {
   @VisibleForTesting
   @JvmStatic
   fun reportSettingsSnapshotWhenReady(project: Project, ready: CompletableFuture<*>) {
+    whenReady(project, ready) {
+      val values = settingValues(FlutterSettings.getInstance())
+      if (values.isNotEmpty()) report(SettingsSnapshotData(project, values))
+    }
+  }
+
+  /** Runs [action] once [ready] completes, unless it fails or the project is disposed by then. */
+  private fun whenReady(project: Project, ready: CompletableFuture<*>, action: () -> Unit) {
     // Fail-safe, like report: an exception in the callback stays in the future that thenRun returns.
     try {
       ready.thenRun {
-        if (project.isDisposed) return@thenRun
-        val values = settingValues(FlutterSettings.getInstance())
-        if (values.isNotEmpty()) report(SettingsSnapshotData(project, values))
+        if (!project.isDisposed) action()
       }
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /** A project type's `TEMPLATE_*` value (explicit, so renaming the enum doesn't change the reported values). */
+  @VisibleForTesting
+  @JvmStatic
+  fun templateFor(type: FlutterProjectType?): String = when (type) {
+    FlutterProjectType.APP -> AnalyticsConstants.TEMPLATE_APP
+    FlutterProjectType.PLUGIN -> AnalyticsConstants.TEMPLATE_PLUGIN
+    FlutterProjectType.PACKAGE -> AnalyticsConstants.TEMPLATE_PACKAGE
+    FlutterProjectType.MODULE -> AnalyticsConstants.TEMPLATE_MODULE
+    FlutterProjectType.SKELETON -> AnalyticsConstants.TEMPLATE_SKELETON
+    FlutterProjectType.PLUGIN_FFI -> AnalyticsConstants.TEMPLATE_PLUGIN_FFI
+    FlutterProjectType.EMPTY_PROJECT -> AnalyticsConstants.TEMPLATE_EMPTY
+    // IMPORT is only offered with the experimental modules flag.
+    FlutterProjectType.IMPORT, null -> AnalyticsConstants.TEMPLATE_OTHER
+  }
+
+  /**
+   * Reports the project wizard event for a project or module that `flutter create` has just created in [project], from
+   * the [settings] the command ran with: never the name, location, description or organization.
+   *
+   * A new project isn't open yet, and can't deliver events until it is: its event is kept on the project until
+   * [reportPendingProjectCreation] is called after it has opened. For a module added to an open project, that call is
+   * made here.
+   */
+  @JvmStatic
+  fun reportProjectCreated(project: Project, settings: FlutterCreateAdditionalSettings) {
+    // Fail-safe, like report: this runs while the wizard creates the project.
+    try {
+      val data = ProjectCreationData(project, templateFor(settings.type), settings.platformsArg)
+      project.putUserData(PENDING_PROJECT_CREATION, data)
+      if (project.isOpen) reportPendingProjectCreation(project)
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /**
+   * Reports the project wizard event that [reportProjectCreated] kept on [project], if any, once the project's Dart
+   * Tooling Daemon connection is up (see [reportSettingsSnapshotWhenReady]), and nothing if it doesn't come up. The
+   * event is reported at most once.
+   */
+  @JvmStatic
+  fun reportPendingProjectCreation(project: Project) {
+    // Fail-safe, like report: this runs during project startup.
+    try {
+      if (project.isDisposed || project.getUserData(PENDING_PROJECT_CREATION) == null) return
+      reportPendingProjectCreation(project, DtdUtils().readyDtdService(project))
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /** Reports the pending project wizard event once [ready] completes, and nothing if it fails. */
+  @VisibleForTesting
+  @JvmStatic
+  fun reportPendingProjectCreation(project: Project, ready: CompletableFuture<*>) {
+    // Fail-safe, like report.
+    try {
+      // Taken and cleared in one step: project startup (a background thread) and the wizard (the UI thread) both get here.
+      val data = synchronized(PENDING_PROJECT_CREATION) {
+        project.getUserData(PENDING_PROJECT_CREATION)?.also { project.putUserData(PENDING_PROJECT_CREATION, null) }
+      } ?: return
+      whenReady(project, ready) { report(data) }
     } catch (t: Throwable) {
       // Ignored.
     }

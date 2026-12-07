@@ -10,7 +10,7 @@ Manages the configuration, discovery, and path resolution for the Flutter SDK an
 - [`FlutterCommand`](FlutterCommand.java)
 - [`FlutterCommandStartResult`](FlutterCommandStartResult.java)
 - [`FlutterCommandStartResultStatus`](FlutterCommandStartResultStatus.java)
-- [`FlutterCreateAdditionalSettings`](FlutterCreateAdditionalSettings.java)
+- [`FlutterCreateAdditionalSettings`](FlutterCreateAdditionalSettings.java): the `flutter create` options. `getArgs()` builds the command-line arguments; `getPlatformsArg()` is the `--platforms` value among them (null when it isn't passed).
 - [`FlutterPluginLibraryProperties`](FlutterPluginLibraryProperties.java)
 - [`FlutterPluginLibraryType`](FlutterPluginLibraryType.java)
 - [`FlutterPluginsLibraryManager`](FlutterPluginsLibraryManager.java)
