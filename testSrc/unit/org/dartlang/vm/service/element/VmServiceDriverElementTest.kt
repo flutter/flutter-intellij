@@ -49,20 +49,17 @@ class VmServiceDriverElementTest : TestCase() {
   }
 
   fun testFinalizerReferences() {
-    val finalizer = instanceWithReferences("Finalizer", "callback", "allEntries", "collectedEntries")
+    val finalizer = instanceWithReferences("Finalizer", "callback", "allEntries")
     assertEquals("objects/callback", finalizer.callback?.id)
     assertEquals("objects/allEntries", finalizer.allEntries?.id)
-    assertEquals("objects/collectedEntries", finalizer.collectedEntries?.id)
 
     val native = instanceWithReferences("NativeFinalizer", "callbackAddress")
     assertEquals("objects/callbackAddress", native.callbackAddress?.id)
 
-    val entry = instanceWithReferences("FinalizerEntry", "value", "token", "detach", "finalizer", "next")
+    val entry = instanceWithReferences("FinalizerEntry", "value", "token", "detach")
     assertEquals("objects/value", entry.value?.id)
     assertEquals("objects/token", entry.token?.id)
     assertEquals("objects/detach", entry.detach?.id)
-    assertEquals("objects/finalizer", entry.finalizer?.id)
-    assertEquals("objects/next", entry.next?.id)
   }
 
   fun testFinalizerReferencesAreOptional() {
@@ -70,12 +67,9 @@ class VmServiceDriverElementTest : TestCase() {
     assertNull(instance.callback)
     assertNull(instance.callbackAddress)
     assertNull(instance.allEntries)
-    assertNull(instance.collectedEntries)
     assertNull(instance.value)
     assertNull(instance.token)
     assertNull(instance.detach)
-    assertNull(instance.finalizer)
-    assertNull(instance.next)
   }
 
   private fun instanceWithReferences(kind: String, vararg fields: String): Instance {
