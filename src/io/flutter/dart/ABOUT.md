@@ -49,7 +49,7 @@ Thin wrappers around the JetBrains Dart plugin: Dart SDK configuration (`DartSdk
 - All public DartPlugin methods are `static`; `getInstance()` returns a static singleton that adds no state. (The class Javadoc describing a per-project service is outdated.)
 - DartPsiUtil and DartSyntax are static utility classes with no instances.
 - `DartPluginVersion.supportsPropertyEditor()` requires at least `243.26753.1` for major 243, at least `251.23774.318` for major 251, and otherwise major >= 244. `compareTo` returns -1 whenever this version is null or unparseable.
-- DtdUtils keeps a static ConcurrentHashMap of CompletableFutures per Project, so only one waiter per project is created. It returns immediately if the DTD websocket is already ready; otherwise it polls every 500 ms and fails after 20s.
+- DtdUtils keeps a static ConcurrentHashMap of CompletableFutures per Project, so only one waiter per project is created. It returns immediately if the DTD websocket is already ready; otherwise it polls every 500 ms and fails after 20s, or on the first poll after the project is disposed (so a closed project isn't kept in the map until the timeout).
 
 ## Side Effects
 - DartPlugin.enableDartSdk modifies the IntelliJ module configuration to enable Dart support.

@@ -40,6 +40,7 @@ import icons.FlutterIcons;
 import io.flutter.FlutterBundle;
 import io.flutter.FlutterConstants;
 import io.flutter.FlutterMessages;
+import io.flutter.analytics.Analytics;
 import io.flutter.font.FontPreviewProcessor;
 import io.flutter.pub.PubRoot;
 import io.flutter.pub.PubRoots;
@@ -59,10 +60,12 @@ import javax.swing.plaf.basic.BasicComboBoxEditor;
 import javax.swing.text.JTextComponent;
 import java.awt.datatransfer.StringSelection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
-// Note: when updating the settings here, update FlutterSearchableOptionContributor as well.
+// Note: when updating the settings here, update FlutterSearchableOptionContributor as well, and the reported settings in
+// io.flutter.analytics.Analytics.settingValues.
 
 public class FlutterSettingsConfigurable implements SearchableConfigurable {
 
@@ -93,6 +96,12 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
   private final @NotNull Project myProject;
 
   private boolean ignoringSdkChanges = false;
+
+  /**
+   * Whether the page was disposed since it was last reset: work it scheduled before then is skipped or cancelled.
+   * ({@link #reset()} clears it, in case the platform shows the same instance again.)
+   */
+  private volatile boolean myUiDisposed = false;
   private String fullVersionString;
   private FlutterSdkVersion previousSdkVersion;
 
@@ -257,6 +266,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
     }
 
     final FlutterSettings settings = FlutterSettings.getInstance();
+    final Map<String, Boolean> oldSettingValues = Analytics.settingValues(settings);
     final String oldFontPackages = settings.getFontPackages();
     settings.setReloadOnSave(myHotReloadOnSaveCheckBox.isSelected());
     settings.setFormatCodeOnSave(myFormatCodeOnSaveCheckBox.isSelected());
@@ -273,6 +283,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
     settings.setFontPackages(myFontPackagesTextArea.getText());
     settings.setEnableJcefBrowser(myEnableJcefBrowserCheckBox.isSelected());
     settings.setFilePathLoggingEnabled(myEnableFilePathLogging.isSelected());
+    Analytics.reportSettingsChanges(myProject, oldSettingValues, Analytics.settingValues(settings));
 
     reset(); // because we rely on remembering initial state
     checkFontPackages(settings.getFontPackages(), oldFontPackages);
@@ -281,6 +292,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
   // Reset is run when opening settings, clicking cancel, or right after apply.
   @Override
   public void reset() {
+    myUiDisposed = false;
     final FlutterSdk sdk = FlutterSdk.getFlutterSdk(myProject);
     resetSdkSelection(sdk);
 
@@ -313,7 +325,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
     try {
       ignoringSdkChanges = true;
       mySdkCombo.getEditor().setItem(FileUtil.toSystemDependentName(path));
-      FlutterSdkUtil.addKnownSDKPathsToCombo(mySdkCombo);
+      FlutterSdkUtil.addKnownSDKPathsToCombo(mySdkCombo, o -> myUiDisposed);
     }
     finally {
       ignoringSdkChanges = false;
@@ -362,12 +374,21 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
 
     final ModalityState modalityState = ModalityState.current();
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
+      if (myUiDisposed) return;
+
       // "flutter --version" can take a long time on a slow network.
       final Process process = sdk.flutterVersion().start();
       if (process == null) {
         return;
       }
       activeVersionProcess.set(process);
+      if (myUiDisposed) {
+        // Disposed while the process was starting, so disposeUIResources() couldn't cancel it. Destroy this process
+        // only: a newer lookup may have replaced it as the active one.
+        activeVersionProcess.compareAndSet(process, null);
+        process.destroy();
+        return;
+      }
 
       final ColoredProcessHandler handler = new ColoredProcessHandler(process, null);
       final CapturingProcessAdapter listener = new CapturingProcessAdapter();
@@ -390,6 +411,8 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
 
   @Override
   public void disposeUIResources() {
+    // Set before cancelling, so that a version lookup that's just starting cancels itself.
+    myUiDisposed = true;
     cancelActiveVersionProcess();
   }
 

@@ -81,7 +81,7 @@ public class VmService extends VmServiceBase {
   /**
    * The minor version number of the protocol supported by this client.
    */
-  public static final int versionMinor = 12;
+  public static final int versionMinor = 13;
 
   /**
    * The [addBreakpoint] RPC is used to add a breakpoint at a specific line of some script.
@@ -555,6 +555,17 @@ public class VmService extends VmServiceBase {
    * @param libraryFilters This parameter is optional and may be null.
    */
   public void getSourceReport(String isolateId, List<SourceReportKind> reports, String scriptId, Integer tokenPos, Integer endTokenPos, Boolean forceCompile, Boolean reportLines, List<String> libraryFilters, GetSourceReportConsumer consumer) {
+    getSourceReport(isolateId, reports, scriptId, tokenPos, endTokenPos, forceCompile, reportLines, libraryFilters, null, consumer);
+  }
+
+  /**
+   * Generates source reports for the isolate.
+   * @param librariesAlreadyCompiled Optional library URIs for which the VM should skip forced
+   * compilation, even when forceCompile is true. Pass null to omit this parameter.
+   */
+  public void getSourceReport(String isolateId, List<SourceReportKind> reports, String scriptId, Integer tokenPos, Integer endTokenPos,
+                              Boolean forceCompile, Boolean reportLines, List<String> libraryFilters, List<String> librariesAlreadyCompiled,
+                              GetSourceReportConsumer consumer) {
     final JsonObject params = new JsonObject();
     params.addProperty("isolateId", isolateId);
     params.add("reports", convertIterableToJsonArray(reports));
@@ -564,6 +575,7 @@ public class VmService extends VmServiceBase {
     if (forceCompile != null) params.addProperty("forceCompile", forceCompile);
     if (reportLines != null) params.addProperty("reportLines", reportLines);
     if (libraryFilters != null) params.add("libraryFilters", convertIterableToJsonArray(libraryFilters));
+    if (librariesAlreadyCompiled != null) params.add("librariesAlreadyCompiled", convertIterableToJsonArray(librariesAlreadyCompiled));
     request("getSourceReport", params, consumer);
   }
 

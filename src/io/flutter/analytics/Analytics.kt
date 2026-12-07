@@ -17,11 +17,15 @@ import com.jetbrains.lang.dart.analytics.AnalyticsData
 import com.jetbrains.lang.dart.analytics.BooleanValue
 import com.jetbrains.lang.dart.analytics.IntValue
 import com.jetbrains.lang.dart.analytics.StringValue
+import io.flutter.dart.DtdUtils
 import io.flutter.run.FlutterDevice
 import io.flutter.run.FlutterLaunchMode
 import io.flutter.run.LaunchState
 import io.flutter.run.common.RunMode
 import io.flutter.run.test.TestFields
+import io.flutter.sdk.FlutterSdk
+import io.flutter.settings.FlutterSettings
+import java.util.concurrent.CompletableFuture
 
 /**
  * Defines standard keys for analytics data properties.
@@ -192,6 +196,37 @@ object AnalyticsConstants {
 
   /** Build outcomes, besides [OUTCOME_SUCCESS] (exit code 0) and [OUTCOME_ERROR] (any other exit code). */
   const val OUTCOME_NOT_STARTED = "not_started"
+
+  /**
+   * Settings change event type: one event per setting changed on the Flutter settings page, with a `SETTING_*` id and
+   * the setting's new value. (The same shape and `enabled` key as the Dart plugin's `settings_change` event.)
+   */
+  const val SETTINGS_CHANGE_TYPE = "flutter_settings_change"
+  val ENABLED = BooleanValue("enabled")
+
+  /**
+   * The reported Flutter settings: the checkboxes of the settings page that the plugin stores and that have an effect.
+   * Not "Show build method guides" (nothing reads it) or "Show closing labels" (stored in the IDE's inlay hint settings,
+   * where it reads as off until it's first set, although closing labels are shown by default).
+   */
+  const val SETTING_RELOAD_ON_SAVE = "reload_on_save"
+  const val SETTING_FORMAT_ON_SAVE = "format_on_save"
+  const val SETTING_ORGANIZE_IMPORTS_ON_SAVE = "organize_imports_on_save"
+  const val SETTING_SHOW_STRUCTURED_ERRORS = "show_structured_errors"
+  const val SETTING_INCLUDE_ALL_STACK_TRACES = "include_all_stack_traces"
+  const val SETTING_OPEN_INSPECTOR_ON_LAUNCH = "open_inspector_on_launch"
+  const val SETTING_PRESERVE_LOGS = "preserve_logs"
+  const val SETTING_JCEF_BROWSER = "jcef_browser"
+  const val SETTING_VERBOSE_LOGGING = "verbose_logging"
+  const val SETTING_ALLOW_TESTS_IN_SOURCES = "allow_tests_in_sources"
+  const val SETTING_FILE_PATH_LOGGING = "file_path_logging"
+
+  /**
+   * Settings snapshot event type and id: the current value of every reported setting, once per project open. Each
+   * setting is a boolean field named by its `SETTING_*` id, the name its change events use.
+   */
+  const val SETTINGS_TYPE = "flutter_settings"
+  const val SETTINGS_SNAPSHOT = "snapshot"
 }
 
 /** Adds the device fields shared by session and device selection events: never the device id or name. */
@@ -250,6 +285,22 @@ private class BuildData(project: Project?, buildTarget: String, outcome: String,
     add(AnalyticsConstants.OUTCOME, outcome)
     exitCode?.let { add(AnalyticsConstants.EXIT_CODE, it) }
     durationMs?.let { add(DartAnalyticsConstants.DURATION_MS, it) }
+  }
+}
+
+/** A Flutter setting changed on the settings page: its `SETTING_*` id and new value. */
+private class SettingsChangeData(project: Project?, setting: String, enabled: Boolean) :
+  AnalyticsData(AnalyticsConstants.SETTINGS_CHANGE_TYPE, setting, project) {
+  init {
+    add(AnalyticsConstants.ENABLED, enabled)
+  }
+}
+
+/** The current values of the reported Flutter settings, one boolean field per `SETTING_*` id. */
+private class SettingsSnapshotData(project: Project?, values: Map<String, Boolean>) :
+  AnalyticsData(AnalyticsConstants.SETTINGS_TYPE, AnalyticsConstants.SETTINGS_SNAPSHOT, project) {
+  init {
+    for ((setting, enabled) in values) add(BooleanValue(setting), enabled)
   }
 }
 
@@ -417,6 +468,81 @@ object Analytics {
         addDeviceFields(device)
         add(AnalyticsConstants.SELECTION_CHANGED, selectionChanged)
       })
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /**
+   * The current values of the reported Flutter settings, by `SETTING_*` id (see [AnalyticsConstants.SETTING_RELOAD_ON_SAVE]
+   * and the ids after it): never the font packages text or the SDK path. Empty if they can't be read.
+   */
+  @JvmStatic
+  fun settingValues(settings: FlutterSettings): Map<String, Boolean> =
+    try {
+      linkedMapOf(
+        AnalyticsConstants.SETTING_RELOAD_ON_SAVE to settings.isReloadOnSave,
+        AnalyticsConstants.SETTING_FORMAT_ON_SAVE to settings.isFormatCodeOnSave,
+        AnalyticsConstants.SETTING_ORGANIZE_IMPORTS_ON_SAVE to settings.isOrganizeImportsOnSave,
+        AnalyticsConstants.SETTING_SHOW_STRUCTURED_ERRORS to settings.isShowStructuredErrors,
+        AnalyticsConstants.SETTING_INCLUDE_ALL_STACK_TRACES to settings.isIncludeAllStackTraces,
+        AnalyticsConstants.SETTING_OPEN_INSPECTOR_ON_LAUNCH to settings.isOpenInspectorOnAppLaunch,
+        AnalyticsConstants.SETTING_PRESERVE_LOGS to settings.isPerserveLogsDuringHotReloadAndRestart,
+        AnalyticsConstants.SETTING_JCEF_BROWSER to settings.isEnableJcefBrowser,
+        AnalyticsConstants.SETTING_VERBOSE_LOGGING to settings.isVerboseLogging,
+        AnalyticsConstants.SETTING_ALLOW_TESTS_IN_SOURCES to settings.isAllowTestsInSourcesRoot,
+        AnalyticsConstants.SETTING_FILE_PATH_LOGGING to settings.isFilePathLoggingEnabled,
+      )
+    } catch (t: Throwable) {
+      // Fail-safe: this runs while settings are applied, and analytics should never fail that.
+      emptyMap()
+    }
+
+  /**
+   * Reports one settings change event for each setting whose value differs between [before] and [after], two
+   * [settingValues] results. Settings missing from [before] report nothing.
+   */
+  @JvmStatic
+  fun reportSettingsChanges(project: Project?, before: Map<String, Boolean>, after: Map<String, Boolean>) {
+    // Fail-safe, like report.
+    try {
+      for ((setting, enabled) in after) {
+        val previous = before[setting] ?: continue
+        if (previous != enabled) report(SettingsChangeData(project, setting, enabled))
+      }
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /**
+   * Reports the settings snapshot event (the current [settingValues]) once the project's Dart Tooling Daemon connection
+   * is up: it delivers analytics events, and an event reported before that can be dropped. Reports nothing if the
+   * connection doesn't come up (see [DtdUtils.readyDtdService]), or if the project has no Flutter SDK, without which
+   * it can't.
+   */
+  @JvmStatic
+  fun reportSettingsSnapshotWhenReady(project: Project) {
+    // Fail-safe, like report: this runs during project startup.
+    try {
+      if (project.isDisposed || FlutterSdk.getFlutterSdk(project) == null) return
+      reportSettingsSnapshotWhenReady(project, DtdUtils().readyDtdService(project))
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /** Reports the settings snapshot event once [ready] completes, and nothing if it fails. */
+  @VisibleForTesting
+  @JvmStatic
+  fun reportSettingsSnapshotWhenReady(project: Project, ready: CompletableFuture<*>) {
+    // Fail-safe, like report: an exception in the callback stays in the future that thenRun returns.
+    try {
+      ready.thenRun {
+        if (project.isDisposed) return@thenRun
+        val values = settingValues(FlutterSettings.getInstance())
+        if (values.isNotEmpty()) report(SettingsSnapshotData(project, values))
+      }
     } catch (t: Throwable) {
       // Ignored.
     }
