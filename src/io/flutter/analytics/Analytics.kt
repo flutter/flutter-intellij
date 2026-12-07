@@ -387,6 +387,9 @@ object Analytics {
   /** The project wizard event of a new project that hasn't opened yet (see [reportProjectCreated]). */
   private val PENDING_PROJECT_CREATION = Key.create<AnalyticsData>("flutter.analytics.pendingProjectCreation")
 
+  /** Guards taking a pending project wizard event off its project. */
+  private val pendingProjectCreationLock = Any()
+
   @JvmStatic
   fun report(data: AnalyticsData) {
     try {
@@ -655,7 +658,7 @@ object Analytics {
     // Fail-safe, like report.
     try {
       // Taken and cleared in one step: project startup (a background thread) and the wizard (the UI thread) both get here.
-      val data = synchronized(PENDING_PROJECT_CREATION) {
+      val data = synchronized(pendingProjectCreationLock) {
         project.getUserData(PENDING_PROJECT_CREATION)?.also { project.putUserData(PENDING_PROJECT_CREATION, null) }
       } ?: return
       whenReady(project, ready) { report(data) }
