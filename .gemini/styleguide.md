@@ -61,6 +61,7 @@ enforce standard modern Java/Kotlin coding conventions, but strictly police the 
   includes code in your own suggestions: add the import instead of writing e.g.
   `com.intellij.openapi.application.ReadAction.compute(...)` inline. A fully qualified name is fine only to
   disambiguate two types with the same simple name, or where a name must be a string (e.g. `plugin.xml`).
+  `import` statements are not fully qualified name usages; don't flag the import block.
 
 ### Dart
 
