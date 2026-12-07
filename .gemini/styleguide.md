@@ -44,8 +44,9 @@ enforce standard modern Java/Kotlin coding conventions, but strictly police the 
 - **Logging:**
     - Reject any use of `System.out.println` or `System.err.println` for logging in `src/` code (integration tests may use them for
       milestone logging).
-    - Enforce the use of the IntelliJ SDK's built-in logger (`com.intellij.openapi.diagnostic.Logger`) or our own (
-      `io.flutter.logging.PluginLogger`).
+    - Enforce the use of our own `io.flutter.logging.PluginLogger` in `src/` code: obtain loggers with
+      `PluginLogger.createLogger(Foo.class)`, which returns the IntelliJ SDK's `com.intellij.openapi.diagnostic.Logger`.
+      Calling `Logger.getInstance(...)` directly is fine in tests and inside `PluginLogger` itself.
 - **Actions:**
     - Classes extending `AnAction` must be completely stateless. Flag any `AnAction` class that defines mutable instance variables (fields),
       as the platform instantiates a single instance of the action for the lifetime of the IDE.
