@@ -56,11 +56,6 @@ public class Instance extends Obj {
     return optionalInstanceRef("allEntries");
   }
 
-  /** The head of a finalizer's linked list of collected entries, if present. */
-  public InstanceRef getCollectedEntries() {
-    return optionalInstanceRef("collectedEntries");
-  }
-
   /** The value watched by a FinalizerEntry, if present. */
   public InstanceRef getValue() {
     return optionalInstanceRef("value");
@@ -74,16 +69,6 @@ public class Instance extends Obj {
   /** The detach key of a FinalizerEntry, if present. */
   public InstanceRef getDetach() {
     return optionalInstanceRef("detach");
-  }
-
-  /** The finalizer that owns a FinalizerEntry, if present. */
-  public InstanceRef getFinalizer() {
-    return optionalInstanceRef("finalizer");
-  }
-
-  /** The next FinalizerEntry in the list of collected entries, if present. */
-  public InstanceRef getNext() {
-    return optionalInstanceRef("next");
   }
 
   private InstanceRef optionalInstanceRef(String field) {
