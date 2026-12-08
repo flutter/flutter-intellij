@@ -14,6 +14,7 @@ import com.intellij.util.io.BaseOutputReader;
 import com.intellij.util.system.OS;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.function.Consumer;
 
@@ -39,8 +40,10 @@ import java.util.function.Consumer;
  * manual {@code UnixProcessManager.sendSigIntToProcessTree} calls because {@code UnixProcessManager}
  * is {@code @ApiStatus.Internal} and {@code sendSigIntToProcessTree} is {@code @ScheduledForRemoval}
  * in {@code 262+}, whereas {@link KillableColoredProcessHandler} enables graceful {@code SIGINT}
- * termination on non-Windows platforms via public Platform API. Soft-kill is disabled on Windows
- * to preserve {@code killProcessTree} process-tree termination behavior.
+ * termination on non-Windows platforms via public Platform API (delegating to
+ * {@code KillableProcessHandler.destroyProcessGracefully()}, which requires {@code LocalProcessService}
+ * from the active IntelliJ {@code Application}). Soft-kill is disabled on Windows to preserve
+ * {@code killProcessTree} process-tree termination behavior.
  */
 public class MostlySilentColoredProcessHandler extends KillableColoredProcessHandler {
   private final @Nullable Consumer<String> onTextAvailable;
@@ -54,8 +57,17 @@ public class MostlySilentColoredProcessHandler extends KillableColoredProcessHan
     @NotNull GeneralCommandLine commandLine,
     @Nullable Consumer<String> onTextAvailable
   ) throws ExecutionException {
+    this(commandLine, onTextAvailable, OS.CURRENT);
+  }
+
+  @VisibleForTesting
+  MostlySilentColoredProcessHandler(
+    @NotNull GeneralCommandLine commandLine,
+    @Nullable Consumer<String> onTextAvailable,
+    @NotNull OS os
+  ) throws ExecutionException {
     super(commandLine);
-    setShouldKillProcessSoftly(OS.CURRENT != OS.Windows);
+    setShouldKillProcessSoftly(os != OS.Windows);
     this.onTextAvailable = onTextAvailable;
   }
 

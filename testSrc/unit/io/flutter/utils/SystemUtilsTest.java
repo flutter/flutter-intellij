@@ -10,7 +10,6 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
 
 /**
  * Unit tests for {@link SystemUtils}.
@@ -19,10 +18,10 @@ public class SystemUtilsTest {
 
   @Test
   public void getOsNameAndVersion_includesCurrentOsNameAndVersion() {
+    final String version = OS.CURRENT.version();
     final String actual = SystemUtils.getOsNameAndVersion();
 
-    assertFalse(actual.isEmpty());
-    assertTrue(actual.startsWith(OS.CURRENT.name() + " "));
-    assertEquals(OS.CURRENT.name() + " " + OS.CURRENT.version(), actual);
+    assertFalse("OS version should not be blank", version.isBlank());
+    assertEquals(OS.CURRENT.name() + " " + version, actual);
   }
 }
