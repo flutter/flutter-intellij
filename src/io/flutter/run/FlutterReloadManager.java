@@ -5,6 +5,7 @@
  */
 package io.flutter.run;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableMap;
 import com.intellij.concurrency.JobScheduler;
 import com.intellij.ide.actions.SaveAllAction;
@@ -72,6 +73,10 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class FlutterReloadManager implements Disposable {
   private static final @NotNull Logger LOG = PluginLogger.createLogger(FlutterReloadManager.class);
+
+  /** The analytics place and id of a click on the "View Issues" action of the "Reload not performed" notification. */
+  static final String ANALYSIS_NOTIFICATION_PLACE = "FlutterReloadAnalysisNotification"; //NON-NLS
+  static final String VIEW_ISSUES_ID = "flutter.analysis.viewIssues"; //NON-NLS
 
   private static final Map<String, NotificationGroup> toolWindowNotificationGroups = new HashMap<>();
 
@@ -456,23 +461,33 @@ public class FlutterReloadManager implements Disposable {
       title, content, isError ? NotificationType.ERROR : NotificationType.INFORMATION);
 
     if (dartProblemsView != null && !dartProblemsView.isVisible()) {
-      notification.addAction(new AnAction("View Issues") {
-        @Override
-        public void actionPerformed(@NotNull AnActionEvent event) {
-          notification.expire();
-
-          final ToolWindow dartProblemsView = ToolWindowManager.getInstance(myProject).getToolWindow(DartProblemsView.TOOLWINDOW_ID);
-          if (dartProblemsView != null) {
-            dartProblemsView.activate(null);
-          }
-        }
-      });
+      addViewIssuesAction(notification, myProject);
     }
 
     notification.setIcon(FlutterIcons.Flutter);
     notification.notify(myProject);
 
     lastNotification = notification;
+  }
+
+  /**
+   * Adds the "View Issues" action, which opens the Dart Analysis tool window, to the "Reload not performed" notification. A click on it
+   * reports an action event with the notification as its place.
+   */
+  @VisibleForTesting
+  static void addViewIssuesAction(@NotNull Notification notification, @NotNull Project project) {
+    notification.addAction(new AnAction("View Issues") {
+      @Override
+      public void actionPerformed(@NotNull AnActionEvent event) {
+        Analytics.reportClick(project, VIEW_ISSUES_ID, ANALYSIS_NOTIFICATION_PLACE);
+        notification.expire();
+
+        final ToolWindow dartProblemsView = ToolWindowManager.getInstance(project).getToolWindow(DartProblemsView.TOOLWINDOW_ID);
+        if (dartProblemsView != null) {
+          dartProblemsView.activate(null);
+        }
+      }
+    });
   }
 
   private @Nullable Notification showRunNotification(@NotNull FlutterApp app,
