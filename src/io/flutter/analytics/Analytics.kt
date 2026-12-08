@@ -113,6 +113,12 @@ object AnalyticsConstants {
   const val SELECT_DEVICE_ID = "flutter.device.select"
   val SELECTION_CHANGED = BooleanValue("selectionChanged")
 
+  /**
+   * The action id reported when a notification is turned away with one of its own links ("Dismiss", "Hide"); the
+   * event's place says which notification. Closing a notification any other way isn't reported.
+   */
+  const val NOTIFICATION_DISMISS_ID = "flutter.notification.dismiss"
+
   /** Test session fields: which tests a session runs, and whether they're integration tests. */
   val TEST_SCOPE = StringValue("testScope")
   val IS_INTEGRATION_TEST = BooleanValue("isIntegrationTest")
@@ -468,6 +474,22 @@ object Analytics {
         addDeviceFields(device)
         add(AnalyticsConstants.SELECTION_CHANGED, selectionChanged)
       })
+    } catch (t: Throwable) {
+      // Ignored.
+    }
+  }
+
+  /**
+   * Reports a click on a link or button that isn't a registered action (a notification's, say) as an action event.
+   *
+   * @param id the action id: a registered action's when the click does the same thing, or one of its own.
+   * @param place where the click happened, e.g. the notification's name.
+   */
+  @JvmStatic
+  fun reportClick(project: Project?, id: String, place: String) {
+    // Fail-safe, like report: this runs in a click handler, and analytics should never fail one.
+    try {
+      report(AnalyticsData.forAction(id, place, project))
     } catch (t: Throwable) {
       // Ignored.
     }

@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.project.Project;
@@ -24,6 +25,8 @@ import com.intellij.ui.EditorNotificationProvider;
 import com.intellij.ui.EditorNotifications;
 import icons.FlutterIcons;
 import io.flutter.FlutterBundle;
+import io.flutter.analytics.Analytics;
+import io.flutter.analytics.AnalyticsConstants;
 import io.flutter.utils.UIUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -87,6 +90,9 @@ public class NativeEditorNotificationProvider implements EditorNotificationProvi
   }
 
   class NativeEditorActionsPanel extends EditorNotificationPanel {
+    /** The analytics place of every click on this banner's links. */
+    static final String PLACE = "FlutterNativeEditorNotification"; //NON-NLS
+
     final VirtualFile myFile;
     final VirtualFile myRoot;
     final AnAction myAction;
@@ -102,14 +108,16 @@ public class NativeEditorNotificationProvider implements EditorNotificationProvi
       text("Flutter commands");
 
       // Ensure this project is a Flutter project by updating the menu action. It will only be visible for Flutter projects.
-      myAction.update(
-        AnActionEvent.createEvent(makeContext(), myAction.getTemplatePresentation(), ActionPlaces.EDITOR_TOOLBAR, ActionUiKind.NONE, null));
+      // (On a copy: the platform doesn't allow an action's template presentation to be used for an event.)
+      final Presentation presentation = myAction.getTemplatePresentation().clone();
+      myAction.update(AnActionEvent.createEvent(makeContext(), presentation, ActionPlaces.EDITOR_TOOLBAR, ActionUiKind.NONE, null));
 
-      isVisible = myAction.getTemplatePresentation().isVisible();
+      isVisible = presentation.isVisible();
       //noinspection DialogTitleCapitalization
       createActionLabel(myAction.getTemplatePresentation().getText(), this::performAction)
         .setToolTipText(myAction.getTemplatePresentation().getDescription());
       createActionLabel(FlutterBundle.message("flutter.androidstudio.open.hide.notification.text"), () -> {
+        Analytics.reportClick(project, AnalyticsConstants.NOTIFICATION_DISMISS_ID, PLACE);
         showNotification = false;
         EditorNotifications.getInstance(project).updateAllNotifications();
       }).setToolTipText(FlutterBundle.message("flutter.androidstudio.open.hide.notification.description"));
@@ -125,8 +133,9 @@ public class NativeEditorNotificationProvider implements EditorNotificationProvi
 
     private void performAction() {
       // Open Xcode or Android Studio. If already running AS then just open a new window.
+      // The action reports its own event; the place attributes it to this banner.
       myAction.actionPerformed(
-        AnActionEvent.createEvent(makeContext(), myAction.getTemplatePresentation(), ActionPlaces.EDITOR_TOOLBAR, ActionUiKind.NONE, null));
+        AnActionEvent.createEvent(makeContext(), myAction.getTemplatePresentation().clone(), PLACE, ActionUiKind.NONE, null));
     }
 
     private DataContext makeContext() {

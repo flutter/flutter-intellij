@@ -22,6 +22,7 @@ import com.intellij.ui.EditorNotificationProvider;
 import com.intellij.ui.HyperlinkLabel;
 import com.jetbrains.lang.dart.psi.DartClass;
 import icons.FlutterIcons;
+import io.flutter.analytics.Analytics;
 import io.flutter.sdk.FlutterSdk;
 import io.flutter.utils.OpenApiUtils;
 import org.jetbrains.annotations.NotNull;
@@ -90,7 +91,7 @@ public class FlutterSampleNotificationProvider implements EditorNotificationProv
     });
 
     if (samples != null && !samples.isEmpty()) {
-      return new FlutterSampleActionsPanel(samples);
+      return new FlutterSampleActionsPanel(project, samples);
     }
     return null;
   }
@@ -169,7 +170,11 @@ public class FlutterSampleNotificationProvider implements EditorNotificationProv
 }
 
 class FlutterSampleActionsPanel extends EditorNotificationPanel {
-  FlutterSampleActionsPanel(@NotNull List<FlutterSample> samples) {
+  /** The analytics place and id of a click on one of this banner's sample links. */
+  static final String PLACE = "FlutterSampleNotification"; //NON-NLS
+  static final String OPEN_SAMPLE_ID = "flutter.sample.open"; //NON-NLS
+
+  FlutterSampleActionsPanel(@NotNull Project project, @NotNull List<FlutterSample> samples) {
     //noinspection DataFlowIssue
     super(EditorColors.GUTTER_BACKGROUND);
 
@@ -185,12 +190,17 @@ class FlutterSampleActionsPanel extends EditorNotificationPanel {
       final FlutterSample sample = samples.get(i);
       assert sample != null;
 
-      final HyperlinkLabel label = createActionLabel(sample.getClassName(), () -> browseTo(sample));
+      final HyperlinkLabel label = createActionLabel(sample.getClassName(), () -> {
+        // Never which sample: only that one was opened.
+        Analytics.reportClick(project, OPEN_SAMPLE_ID, PLACE);
+        browseTo(sample);
+      });
       label.setToolTipText(sample.getHostedDocsUrl());
     }
   }
 
-  private void browseTo(@NotNull FlutterSample sample) {
+  @VisibleForTesting
+  void browseTo(@NotNull FlutterSample sample) {
     BrowserUtil.browse(sample.getHostedDocsUrl());
   }
 }
