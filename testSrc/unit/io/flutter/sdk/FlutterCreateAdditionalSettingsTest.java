@@ -7,6 +7,7 @@ package io.flutter.sdk;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 
 import io.flutter.module.FlutterProjectType;
 import java.util.List;
@@ -154,6 +155,33 @@ public class FlutterCreateAdditionalSettingsTest {
       .build();
     final List<String> args = additionalSettings.getArgs();
     assertEquals(6, args.size());
+  }
+
+  @Test
+  public void testPlatformsArg() {
+    // The same value as the --platforms argument, in a fixed order.
+    final FlutterCreateAdditionalSettings some = new FlutterCreateAdditionalSettings.Builder()
+      .setPlatformWindows(true)
+      .setPlatformWeb(true)
+      .setPlatformIos(true)
+      .build();
+    assertEquals("ios,web,windows", some.getPlatformsArg());
+    assertEquals(List.of("--template", "app", "--android-language", "java", "--platforms", "ios,web,windows"), some.getArgs());
+
+    // A type that requires a platform defaults to these two.
+    final FlutterCreateAdditionalSettings app = new FlutterCreateAdditionalSettings.Builder().setType(FlutterProjectType.APP).build();
+    assertEquals("android,ios", app.getPlatformsArg());
+    assertEquals(List.of("--template", "app", "--android-language", "java", "--platforms", "android,ios"), app.getArgs());
+
+    // A type that doesn't passes none.
+    final FlutterCreateAdditionalSettings pkg = new FlutterCreateAdditionalSettings.Builder().setType(FlutterProjectType.PACKAGE).build();
+    assertNull(pkg.getPlatformsArg());
+    assertEquals(List.of("--template", "package", "--android-language", "java"), pkg.getArgs());
+
+    // Nor does a missing type.
+    final FlutterCreateAdditionalSettings noType = new FlutterCreateAdditionalSettings.Builder().setType(null).build();
+    assertNull(noType.getPlatformsArg());
+    assertEquals(List.of("--android-language", "java"), noType.getArgs());
   }
 
   @Test

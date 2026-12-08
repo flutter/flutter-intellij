@@ -132,6 +132,22 @@ public class FlutterCreateAdditionalSettings {
       args.add("java");
     }
 
+    final String platformsArg = getPlatformsArg();
+    if (platformsArg != null) {
+      args.add("--platforms");
+      args.add(platformsArg);
+    }
+
+    return args;
+  }
+
+  /**
+   * The value passed to {@code --platforms}: the selected platforms, comma-separated in a fixed order (or {@code android,ios} when the
+   * project type requires a platform and none is selected). Null when the argument isn't passed.
+   */
+  @Nullable
+  @NonNls
+  public String getPlatformsArg() {
     StringBuilder platforms = new StringBuilder();
     if (platformAndroid.get()) {
       platforms.append("android,");
@@ -151,19 +167,16 @@ public class FlutterCreateAdditionalSettings {
     if (platformWindows.get()) {
       platforms.append("windows,");
     }
-    if (type.requiresPlatform && platforms.isEmpty()) {
+    if (type != null && type.requiresPlatform && platforms.isEmpty()) {
       platforms.append("android,ios,");
     }
 
     int lastComma = platforms.lastIndexOf(",");
     if (lastComma > 0) {
       platforms.deleteCharAt(lastComma);
-      String platformsArg = platforms.toString();
-      args.add("--platforms");
-      args.add(platformsArg);
+      return platforms.toString();
     }
-
-    return args;
+    return null;
   }
 
   @Nullable

@@ -34,6 +34,7 @@ import io.flutter.FlutterConstants;
 import io.flutter.FlutterMessages;
 import io.flutter.FlutterUtils;
 import io.flutter.actions.FlutterDoctorAction;
+import io.flutter.analytics.Analytics;
 import io.flutter.logging.PluginLogger;
 import io.flutter.module.settings.FlutterCreateAdditionalSettingsFields;
 import io.flutter.module.settings.SettingsHelpForm;
@@ -138,6 +139,9 @@ public class FlutterModuleBuilder extends ModuleBuilder {
     if (flutter == null) {
       return null;
     }
+
+    // Reported once the project is open and can deliver analytics events.
+    Analytics.reportProjectCreated(project, settings);
 
     FlutterModuleUtils.autoShowMain(project, root);
     showProjectInProjectWindow(project);

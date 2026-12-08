@@ -86,6 +86,11 @@ public class FlutterInitializer extends FlutterProjectActivity {
     FlutterSettings.getInstance().addListener(PluginLogger::updateLogLevel);
 
     log().info("Executing Flutter plugin startup for project: " + project.getName());
+
+    // If the New Flutter Project wizard has just created this project, report that now: it couldn't before the project was open.
+    // (First, so a failure in the rest of the startup can't lose the event.)
+    Analytics.reportPendingProjectCreation(project);
+
     // Disable the 'Migrate Project to Gradle' notification.
     FlutterUtils.disableGradleProjectMigrationNotification(project);
 
