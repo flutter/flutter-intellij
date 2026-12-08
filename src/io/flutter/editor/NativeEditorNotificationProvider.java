@@ -114,8 +114,8 @@ public class NativeEditorNotificationProvider implements EditorNotificationProvi
 
       isVisible = presentation.isVisible();
       //noinspection DialogTitleCapitalization
-      createActionLabel(myAction.getTemplatePresentation().getText(), this::performAction)
-        .setToolTipText(myAction.getTemplatePresentation().getDescription());
+      createActionLabel(presentation.getText(), this::performAction)
+        .setToolTipText(presentation.getDescription());
       createActionLabel(FlutterBundle.message("flutter.androidstudio.open.hide.notification.text"), () -> {
         Analytics.reportClick(project, AnalyticsConstants.NOTIFICATION_DISMISS_ID, PLACE);
         showNotification = false;
