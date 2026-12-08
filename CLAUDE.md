@@ -6,7 +6,7 @@
 
 - No I/O or heavy computation on the EDT (IntelliJ Threading Model).
 - All `AnAction` subclasses must be stateless (no mutable instance fields).
-- Use `io.flutter.logging.PluginLogger` (or IntelliJ's `Logger`) for all logging; never `System.out`.
+- Use `io.flutter.logging.PluginLogger` (`PluginLogger.createLogger(Foo.class)`) for all logging in `src/`; never `System.out`.
 - All new source code files (`.java`, `.kt`, `.dart`, `.sh`) must include the standard Chromium Authors copyright header.
 - Zero-Formatting Policy: do not comment on indentation, spacing, or brace placement.
 - Categorize code suggestions with `[MUST-FIX]`, `[CONCERN]`, or `[NIT]` severity prefixes.

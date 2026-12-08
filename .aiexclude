@@ -10,8 +10,13 @@ bin/integration/
 /.gradle/
 /.dart_tool/
 /.kotlin/
-/.idea/
 /.sandbox/
+
+# Personal IDE state (untracked; shared .idea/ config stays visible)
+/.idea/workspace.xml
+/.idea/tasks.xml
+/.idea/shelf/
+/.idea/dictionaries/
 
 # Binary Archives & Third-Party Libraries
 /releases/

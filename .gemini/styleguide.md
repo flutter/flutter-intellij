@@ -44,8 +44,9 @@ enforce standard modern Java/Kotlin coding conventions, but strictly police the 
 - **Logging:**
     - Reject any use of `System.out.println` or `System.err.println` for logging in `src/` code (integration tests may use them for
       milestone logging).
-    - Enforce the use of the IntelliJ SDK's built-in logger (`com.intellij.openapi.diagnostic.Logger`) or our own (
-      `io.flutter.logging.PluginLogger`).
+    - Enforce the use of our own `io.flutter.logging.PluginLogger` in `src/` code: obtain loggers with
+      `PluginLogger.createLogger(Foo.class)`, which returns the IntelliJ SDK's `com.intellij.openapi.diagnostic.Logger`.
+      Calling `Logger.getInstance(...)` directly is fine in tests and inside `PluginLogger` itself.
 - **Actions:**
     - Classes extending `AnAction` must be completely stateless. Flag any `AnAction` class that defines mutable instance variables (fields),
       as the platform instantiates a single instance of the action for the lifetime of the IDE.
@@ -60,6 +61,7 @@ enforce standard modern Java/Kotlin coding conventions, but strictly police the 
   includes code in your own suggestions: add the import instead of writing e.g.
   `com.intellij.openapi.application.ReadAction.compute(...)` inline. A fully qualified name is fine only to
   disambiguate two types with the same simple name, or where a name must be a string (e.g. `plugin.xml`).
+  `import` statements are not fully qualified name usages; don't flag the import block.
 
 ### Dart
 
@@ -89,9 +91,9 @@ enforce standard modern Java/Kotlin coding conventions, but strictly police the 
 - **DRY:** Identify blocks of code that are 90%+ identical to existing utility methods in this repo and flag them for duplication.
 - **Meaningful Naming:** Variables should describe their intent (e.g., `timeoutInMs` instead of `t`).
 - **Descriptive Pull Request:** Contributors should include the information recommended in the pull request template (In
-  `.github/PULL_REQUEST_TEMPLATE.md`Ï)
+  `.github/PULL_REQUEST_TEMPLATE.md`)
 - **Changelog Entries:** Enforce that there is a changelog entry for all user-facing changes. Entries must strictly match the existing grammatical style using descriptive, state-based phrases (typically starting with gerunds, nouns, or verbs like *Avoid* / *Support* / *Log* / *Prevent*) rather than starting with the imperative verb *Fix* or *Add*.
-  - Each entry ends with this pull request's number, e.g. `(#9203)`. Flag an entry whose trailing reference is an issue number or issue link instead (often the issue named in the PR title), and suggest the PR number. Issue references are fine as extra context earlier in the entry, as long as the PR number comes last.
+  - Each entry ends with this pull request's number, e.g. `(#9203)`. That number is already known at review time (it is the `pull/<number>` of the PR you are reviewing), so write it in suggestions and flag placeholders like `(#PR_NUMBER)`, wording like "once it is known", or a number that is not this PR's. Flag an entry whose trailing reference is an issue number or issue link instead (often the issue named in the PR title), and suggest the PR number. Issue references are fine as extra context earlier in the entry, as long as the PR number comes last.
 - **Approved GitHub Actions:** Ensure any additions or changes to GitHub Action workflows (`.github/workflows/*.yml`) only use actions that are from a repository owned by the enterprise, created by GitHub, verified in the GitHub Marketplace, or match one of the patterns in the approved actions spreadsheet: [Approved GitHub Actions](https://docs.google.com/spreadsheets/d/1P7PQbm0AsR-DpgH_8-YqFThfcrc9EPVv6S3WCu50xl4/edit?gid=0#gid=0). Actions not meeting these criteria will cause the GitHub CI to fail.
 - **Unchecked URLs:** The link check (`tool/check_urls.dart`) only verifies URLs in the files in its `checkedPaths` list: `src/io/flutter/FlutterBundle.properties` (entries whose key ends in `url`), `CONTRIBUTING.md`, `README.md`, and `CODE_OF_CONDUCT.md`. If a PR adds or changes an `http(s)` URL that a user or contributor is meant to follow anywhere else, flag it as `[CONCERN]` and say that no check covers that link. This applies to other Markdown docs, `plugin.xml`, a bundle entry whose key doesn't end in `url`, and a Java or Kotlin string that the plugin shows or opens in a browser. Suggest moving the URL to a checked place (e.g. a `*.url` entry in `FlutterBundle.properties`), or adding the file to `checkedPaths` and to the `paths:` filter in `.github/workflows/check_urls.yaml`. Don't flag URLs in code comments, license headers, tests or test data, XML namespaces, `CHANGELOG.md`, links to GitHub issues or pull requests, or `localhost` and placeholder URLs.
 - **Portability:** Flag any references to local directories (e.g., `/Users/username/...`), hardcoded LDAP/usernames, or environment-specific paths that could make tools, scripts, or agent skills less portable.

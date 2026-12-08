@@ -19,7 +19,7 @@ Review the contribution guidelines below:
 
 - See
   our [contributor guide](../CONTRIBUTING.md) and
-  the [Flutter organization contributor guide]([https://github.com/flutter/flutter/blob/main/docs/contributing/Tree-hygiene.md)
+  the [Flutter organization contributor guide](https://github.com/flutter/flutter/blob/main/docs/contributing/Tree-hygiene.md)
   for general expectations for PRs.
 - Larger or significant changes should be discussed in an issue before creating a PR.
 - Dart contributions to our repos should follow the [Dart style guide](https://dart.dev/guides/language/effective-dart) and use
