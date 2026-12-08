@@ -5,6 +5,7 @@
  */
 package io.flutter;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.framework.FrameworkType;
 import com.intellij.framework.detection.DetectionExcludesConfiguration;
 import com.intellij.ide.plugins.IdeaPluginDescriptor;
@@ -22,6 +23,7 @@ import com.intellij.openapi.project.ProjectType;
 import com.intellij.openapi.project.ProjectTypeService;
 import com.intellij.openapi.ui.Messages;
 import icons.FlutterIcons;
+import io.flutter.analytics.Analytics;
 import io.flutter.jxbrowser.JxBrowserManager;
 import io.flutter.pub.PubRoot;
 import io.flutter.pub.PubRoots;
@@ -105,7 +107,12 @@ public class ProjectOpenActivity extends FlutterProjectActivity implements DumbA
     }
   }
 
-  private static class PackagesOutOfDateNotification extends Notification {
+  @VisibleForTesting
+  static class PackagesOutOfDateNotification extends Notification {
+    /** The analytics place of a click on this notification's action, and the action's id (that of the Flutter Pub Get menu action). */
+    static final String PLACE = "FlutterPackagesOutOfDateNotification"; //NON-NLS
+    static final String PUB_GET_ID = "flutter.pub.get"; //NON-NLS
+
     public PackagesOutOfDateNotification(@NotNull Project project, @NotNull PubRoot root) {
       super("Flutter Packages", "The pubspec.yaml file has been modified since " +
                                 "the last time 'flutter pub get' was run.", NotificationType.INFORMATION);
@@ -115,6 +122,7 @@ public class ProjectOpenActivity extends FlutterProjectActivity implements DumbA
       addAction(new AnAction("Run 'flutter pub get'") {
         @Override
         public void actionPerformed(@NotNull AnActionEvent event) {
+          Analytics.reportClick(project, PUB_GET_ID, PLACE);
           expire();
 
           final FlutterSdk sdk = FlutterSdk.getFlutterSdk(project);

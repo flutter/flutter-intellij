@@ -16,6 +16,7 @@ Integrates with Google Cloud Storage to conditionally prompt users with Flutter 
 - Survey metadata is fetched from the network at most once every 40 hours (`CHECK_INTERVAL_IN_MS`; a code comment saying "daily" is stale).
 - The fetch timestamp is written before the async fetch starts. A failed fetch (`cachedSurvey = null`) suppresses surveys until the next 40h window. Fetched content is only used on a later editor event.
 - A user is prompted for each unique survey at most once (taking or dismissing it prevents further prompts).
+- Clicks on the prompt's actions report action events with `place=FlutterSurveyNotification` (through the fail-safe wrapper in [`analytics`](../analytics/ABOUT.md)): `flutter.survey.take` for "Take survey" and `flutter.notification.dismiss` for "No thanks". Never which survey, or its URL. `createSurveyNotification` builds the prompt and takes the browse step as a parameter, so tests open no browser.
 - A survey is considered open only if the current time is on or after its startDate and before its endDate.
 - Survey display checks are only triggered when opening or selecting Dart files or pubspec files.
 
