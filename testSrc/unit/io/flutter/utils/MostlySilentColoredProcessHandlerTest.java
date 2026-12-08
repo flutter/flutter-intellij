@@ -72,7 +72,11 @@ public class MostlySilentColoredProcessHandlerTest {
     try {
       handler.startNotify();
       assertTrue("Process should finish within timeout", handler.waitFor(10_000));
-      final String combined = String.join("", chunks).toLowerCase(Locale.ROOT);
+      final String raw = String.join("", chunks);
+      // startNotify() echoes the command line (containing "-version") as a SYSTEM chunk.
+      final String banner = handler.getCommandLineForLog() + "\n";
+      assertTrue("Expected command-line banner prefix, got: " + raw, raw.startsWith(banner));
+      final String combined = raw.substring(banner.length()).toLowerCase(Locale.ROOT);
       assertTrue("Expected java -version output in callback, got: " + combined, combined.contains("version"));
     }
     finally {
