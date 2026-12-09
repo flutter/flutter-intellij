@@ -38,13 +38,11 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.Collections;
-import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A manager class to run actions on save (formatting, organize imports, ...).
@@ -58,7 +56,6 @@ public class FlutterSaveActionsManager implements Disposable {
    */
   private static final int ASYNC_FORMAT_STRUCTURED_WAIT_BASELINE = 262;
   private static final long ASYNC_FORMAT_FALLBACK_SAVE_DELAY_MS = 1_000;
-  private static final long ASYNC_FORMAT_ORPHAN_TIMEOUT_MS = 30_000;
 
   /**
    * Initialize the save actions manager for the given project.
@@ -79,7 +76,6 @@ public class FlutterSaveActionsManager implements Disposable {
     Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
   private final @NotNull Set<Document> mySavingDocuments =
     Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
-  private final @NotNull Map<Document, DeferredAsyncSave> myDeferredSaves = new WeakHashMap<>();
 
   public FlutterSaveActionsManager(@NotNull Project project) {
     this.myProject = project;
@@ -179,49 +175,63 @@ public class FlutterSaveActionsManager implements Disposable {
   @VisibleForTesting
   void performFormatAndSave(@NotNull Document document, @NotNull PsiFile psiFile, boolean organizeImports) {
     final AbstractLayoutCodeProcessor processor = createProcessor(psiFile, organizeImports);
-    if (!shouldDeferSaveForAsyncFormatting(psiFile)) {
-      cancelDeferredSave(document);
-      runProcessor(processor, () -> saveDocumentWithGuard(document));
-      return;
-    }
-
-    final DeferredAsyncSave deferredSave = new DeferredAsyncSave(document);
-    final DeferredAsyncSave previous;
-    synchronized (myDeferredSaves) {
-      previous = myDeferredSaves.put(document, deferredSave);
-    }
-    if (previous != null) {
-      previous.cancel();
-    }
-    if (!deferredSave.attach()) {
-      removeDeferredSaveIfMatches(document, deferredSave);
-      return;
-    }
-    try {
-      runProcessor(processor, deferredSave::onProcessorFinished);
-    }
-    catch (Throwable t) {
-      deferredSave.cancel();
-      throw t;
-    }
+    final Runnable postRunnable = shouldDeferSaveForAsyncFormatting(psiFile)
+                                  ? () -> saveAfterAsyncFormat(document)
+                                  : () -> saveDocumentWithGuard(document);
+    runProcessor(processor, postRunnable);
   }
 
-  private void cancelDeferredSave(@NotNull Document document) {
-    final DeferredAsyncSave previous;
-    synchronized (myDeferredSaves) {
-      previous = myDeferredSaves.remove(document);
+  private void saveAfterAsyncFormat(@NotNull Document document) {
+    if (myDisposed || myProject.isDisposed()) {
+      return;
     }
-    if (previous != null) {
-      previous.cancel();
-    }
-  }
+    final long stampAtStart = document.getModificationStamp();
+    final Disposable disposable = Disposer.newDisposable("FlutterSaveActionsManager.asyncSave");
+    Disposer.register(this, disposable);
 
-  private void removeDeferredSaveIfMatches(@NotNull Document document, @NotNull DeferredAsyncSave expected) {
-    synchronized (myDeferredSaves) {
-      if (myDeferredSaves.get(document) == expected) {
-        myDeferredSaves.remove(document);
+    final AtomicBoolean done = new AtomicBoolean(false);
+
+    // Fallback: if formatting returns no edits (e.g. only OptimizeImports changed the file),
+    // save after a short delay as long as the user hasn't modified the document.
+    final ScheduledFuture<?> fallback = AppExecutorUtil.getAppScheduledExecutorService().schedule(
+      () -> OpenApiUtils.safeInvokeLater(() -> {
+        if (done.compareAndSet(false, true)) {
+          Disposer.dispose(disposable);
+          if (document.getModificationStamp() == stampAtStart
+              && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
+            saveDocumentWithGuard(document);
+          }
+        }
+      }),
+      getAsyncFormatFallbackSaveDelayMs(),
+      TimeUnit.MILLISECONDS
+    );
+    Disposer.register(disposable, () -> {
+      done.set(true);
+      fallback.cancel(false);
+    });
+
+    // AsyncDocumentFormattingService applies formatted text inside runUndoTransparentAction.
+    // Save once that edit arrives, or cancel if the user starts typing a normal edit.
+    document.addDocumentListener(new DocumentListener() {
+      @Override
+      public void documentChanged(@NotNull DocumentEvent event) {
+        if (!done.compareAndSet(false, true)) {
+          return;
+        }
+        Disposer.dispose(disposable);
+        if (!CommandProcessor.getInstance().isUndoTransparentActionInProgress()) {
+          return;
+        }
+        final long stampAfterFormat = document.getModificationStamp();
+        OpenApiUtils.safeInvokeLater(() -> {
+          if (document.getModificationStamp() == stampAfterFormat
+              && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
+            saveDocumentWithGuard(document);
+          }
+        });
       }
-    }
+    }, disposable);
   }
 
   private void saveDocumentWithGuard(@NotNull Document document) {
@@ -302,153 +312,5 @@ public class FlutterSaveActionsManager implements Disposable {
   @VisibleForTesting
   boolean isDartSdkEnabled(@NotNull Module module) {
     return DartPlugin.isDartSdkEnabled(module);
-  }
-
-  /**
-   * Coordinates a single deferred save for an {@link AsyncDocumentFormattingService} run on builds
-   * prior to 262. {@link AsyncDocumentFormattingService} applies formatted text inside an
-   * undo-transparent write action; detecting that edit lets us save immediately once formatting
-   * finishes, cancel without saving if the user resumes editing, and fall back to saving after a
-   * short delay if formatting returned no edits (e.g., when only {@link OptimizeImportsProcessor}
-   * changed the file).
-   */
-  private final class DeferredAsyncSave {
-    private final @NotNull Document document;
-    private final @NotNull Disposable listenerDisposable =
-      Disposer.newDisposable("FlutterSaveActionsManager.asyncSave");
-    private final @NotNull AtomicBoolean finished = new AtomicBoolean(false);
-    private final @NotNull AtomicBoolean asyncFormatApplied = new AtomicBoolean(false);
-    private final @NotNull AtomicBoolean saveScheduled = new AtomicBoolean(false);
-    private final @NotNull AtomicReference<ScheduledFuture<?>> scheduledTask = new AtomicReference<>();
-    private volatile boolean awaitingFormatResult;
-    private volatile long stampAtProcessorFinish;
-    private volatile long stampAfterAsyncFormat;
-
-    private DeferredAsyncSave(@NotNull Document document) {
-      this.document = document;
-    }
-
-    boolean attach() {
-      if (myDisposed || myProject.isDisposed()) {
-        return false;
-      }
-      Disposer.register(FlutterSaveActionsManager.this, listenerDisposable);
-      Disposer.register(listenerDisposable, this::onDisposed);
-      document.addDocumentListener(new DocumentListener() {
-        @Override
-        public void documentChanged(@NotNull DocumentEvent event) {
-          onDocumentChanged();
-        }
-      }, listenerDisposable);
-      // Safety cleanup if ReformatCodeProcessor aborts before running postRunnable.
-      scheduleTask(ASYNC_FORMAT_ORPHAN_TIMEOUT_MS, () -> OpenApiUtils.safeInvokeLater(this::onOrphanTimeout));
-      return true;
-    }
-
-    void onProcessorFinished() {
-      if (finished.get()) {
-        return;
-      }
-      if (asyncFormatApplied.get()) {
-        if (finished.compareAndSet(false, true)) {
-          Disposer.dispose(listenerDisposable);
-          if (FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
-            saveDocumentWithGuard(document);
-          }
-        }
-        return;
-      }
-      stampAtProcessorFinish = document.getModificationStamp();
-      awaitingFormatResult = true;
-      scheduleTask(getAsyncFormatFallbackSaveDelayMs(), () -> OpenApiUtils.safeInvokeLater(this::onFallbackTimeout));
-    }
-
-    void cancel() {
-      if (finished.compareAndSet(false, true)) {
-        Disposer.dispose(listenerDisposable);
-      }
-    }
-
-    private void onOrphanTimeout() {
-      if (!awaitingFormatResult) {
-        cancel();
-      }
-    }
-
-    private void onDocumentChanged() {
-      if (finished.get()) {
-        return;
-      }
-      final boolean isUndoTransparent = CommandProcessor.getInstance().isUndoTransparentActionInProgress();
-      if (isUndoTransparent) {
-        if (awaitingFormatResult) {
-          stampAfterAsyncFormat = document.getModificationStamp();
-          if (saveScheduled.compareAndSet(false, true)) {
-            cancelScheduledTask();
-            OpenApiUtils.safeInvokeLater(this::saveAfterAsyncFormat);
-          }
-        }
-        else {
-          asyncFormatApplied.set(true);
-        }
-        return;
-      }
-
-      // A regular edit after formatting finished (or while awaiting the format result) means the
-      // user resumed typing; abandon the deferred save rather than saving partial edits.
-      if (awaitingFormatResult || asyncFormatApplied.get()) {
-        cancel();
-      }
-    }
-
-    private void saveAfterAsyncFormat() {
-      if (finished.compareAndSet(false, true)) {
-        Disposer.dispose(listenerDisposable);
-        if (!myDisposed
-            && !myProject.isDisposed()
-            && document.getModificationStamp() == stampAfterAsyncFormat
-            && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
-          saveDocumentWithGuard(document);
-        }
-      }
-    }
-
-    private void onFallbackTimeout() {
-      if (saveScheduled.get() || !finished.compareAndSet(false, true)) {
-        return;
-      }
-      Disposer.dispose(listenerDisposable);
-      if (!myDisposed
-          && !myProject.isDisposed()
-          && document.getModificationStamp() == stampAtProcessorFinish
-          && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
-        saveDocumentWithGuard(document);
-      }
-    }
-
-    private void scheduleTask(long delayMs, @NotNull Runnable task) {
-      final ScheduledFuture<?> next =
-        AppExecutorUtil.getAppScheduledExecutorService().schedule(task, delayMs, TimeUnit.MILLISECONDS);
-      final ScheduledFuture<?> previous = scheduledTask.getAndSet(next);
-      if (previous != null) {
-        previous.cancel(false);
-      }
-      if (finished.get()) {
-        next.cancel(false);
-      }
-    }
-
-    private void cancelScheduledTask() {
-      final ScheduledFuture<?> pending = scheduledTask.getAndSet(null);
-      if (pending != null) {
-        pending.cancel(false);
-      }
-    }
-
-    private void onDisposed() {
-      finished.set(true);
-      cancelScheduledTask();
-      removeDeferredSaveIfMatches(document, this);
-    }
   }
 }

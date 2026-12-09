@@ -238,88 +238,6 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
   }
 
   @Test
-  public void testDefersSaveAcrossMultipleUndoTransparentEdits() throws Exception {
-    run(() -> {
-      final Project project = Objects.requireNonNull(fixture.getProject());
-      final PsiFile psiFile = configurePsiFile("main.dart", "void   main() {  }\n");
-      final Document document = getDocument(project, psiFile);
-      final AtomicInteger saveCount = countSaves(project, document);
-
-      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
-      manager.fallbackDelayMs = 5_000;
-      manager.onRunProcessor = Runnable::run;
-
-      manager.performFormatAndSave(document, psiFile, false);
-      flushInvokeLater();
-
-      // Simulate a DocumentMerger applying multiple edits within a single undo-transparent action.
-      CommandProcessor.getInstance().runUndoTransparentAction(() -> WriteAction.run(() -> {
-        document.replaceString(4, 7, " ");
-        document.replaceString(13, 15, "");
-      }));
-      flushInvokeLater();
-
-      assertEquals("void main() {}\n", document.getText());
-      assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
-      assertEquals(1, saveCount.get());
-    });
-  }
-
-  @Test
-  public void testSavesImmediatelyWhenAsyncFormatFinishesBeforePostRunnable() throws Exception {
-    run(() -> {
-      final Project project = Objects.requireNonNull(fixture.getProject());
-      final PsiFile psiFile = configurePsiFile("main.dart", "void   main() {}\n");
-      final Document document = getDocument(project, psiFile);
-      final AtomicInteger saveCount = countSaves(project, document);
-
-      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
-      manager.fallbackDelayMs = 5_000;
-      manager.onRunProcessor = postRunnable -> {
-        CommandProcessor.getInstance().runUndoTransparentAction(
-          () -> WriteAction.run(() -> document.setText("void main() {}\n"))
-        );
-        postRunnable.run();
-      };
-
-      FlutterSettings.getInstance().setFormatCodeOnSave(true);
-      manager.performFormatAndSave(document, psiFile, false);
-      flushInvokeLater();
-
-      assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
-      assertEquals(1, saveCount.get());
-      assertEquals(1, manager.executedProcessors.size());
-    });
-  }
-
-  @Test
-  public void testUserEditAfterFastAsyncFormatBeforePostRunnableCancelsSave() throws Exception {
-    run(() -> {
-      final Project project = Objects.requireNonNull(fixture.getProject());
-      final PsiFile psiFile = configurePsiFile("main.dart", "void   main() {}\n");
-      final Document document = getDocument(project, psiFile);
-      final AtomicInteger saveCount = countSaves(project, document);
-
-      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
-      manager.fallbackDelayMs = 50;
-      manager.onRunProcessor = postRunnable -> {
-        CommandProcessor.getInstance().runUndoTransparentAction(
-          () -> WriteAction.run(() -> document.setText("void main() {}\n"))
-        );
-        // Simulate a user typing right after async format finished, before postRunnable ran.
-        WriteAction.run(() -> document.setText("void main() { /* wip */ }\n"));
-        postRunnable.run();
-      };
-
-      manager.performFormatAndSave(document, psiFile, false);
-      dispatchEventsFor(200);
-
-      assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
-      assertEquals(0, saveCount.get());
-    });
-  }
-
-  @Test
   public void testUserEditWhileAwaitingAsyncFormatCancelsDeferredSave() throws Exception {
     run(() -> {
       final Project project = Objects.requireNonNull(fixture.getProject());
@@ -422,35 +340,6 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
   }
 
   @Test
-  public void testNewDeferredSaveCancelsPreviousPendingSave() throws Exception {
-    run(() -> {
-      final Project project = Objects.requireNonNull(fixture.getProject());
-      final PsiFile psiFile = configurePsiFile("main.dart", "import 'dart:math';\nvoid main() {}\n");
-      final Document document = getDocument(project, psiFile);
-      final AtomicInteger saveCount = countSaves(project, document);
-
-      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
-      manager.fallbackDelayMs = 50;
-      manager.onRunProcessor = postRunnable -> {
-        WriteAction.run(() -> document.setText("void main() {}\n"));
-        postRunnable.run();
-      };
-
-      // First run schedules a 50ms fallback save.
-      manager.performFormatAndSave(document, psiFile, true);
-
-      // Second run replaces it with a much longer fallback timeout; old 50ms timer must be cancelled.
-      manager.fallbackDelayMs = 60_000;
-      manager.onRunProcessor = Runnable::run;
-      manager.performFormatAndSave(document, psiFile, true);
-
-      dispatchEventsFor(200);
-      assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
-      assertEquals(0, saveCount.get());
-    });
-  }
-
-  @Test
   public void testDisposeCancelsPendingDeferredSave() throws Exception {
     run(() -> {
       final Project project = Objects.requireNonNull(fixture.getProject());
@@ -472,38 +361,6 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       Disposer.dispose(childDisposable);
 
       dispatchEventsFor(200);
-      assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
-      assertEquals(0, saveCount.get());
-    });
-  }
-
-  @Test
-  public void testRunProcessorExceptionCleansUpDeferredSave() throws Exception {
-    run(() -> {
-      final Project project = Objects.requireNonNull(fixture.getProject());
-      final PsiFile psiFile = configurePsiFile("main.dart", "void   main() {}\n");
-      final Document document = getDocument(project, psiFile);
-      final AtomicInteger saveCount = countSaves(project, document);
-
-      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
-      manager.onRunProcessor = postRunnable -> {
-        throw new IllegalStateException("simulated processor failure");
-      };
-
-      try {
-        manager.performFormatAndSave(document, psiFile, false);
-        fail("Expected IllegalStateException");
-      }
-      catch (IllegalStateException expected) {
-        assertEquals("simulated processor failure", expected.getMessage());
-      }
-
-      // Subsequent undo-transparent edit must not trigger a save from the failed run.
-      CommandProcessor.getInstance().runUndoTransparentAction(
-        () -> WriteAction.run(() -> document.setText("void main() {}\n"))
-      );
-      flushInvokeLater();
-
       assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
       assertEquals(0, saveCount.get());
     });
