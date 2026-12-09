@@ -23,6 +23,7 @@ import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import io.flutter.AbstractDartElementTest;
 import io.flutter.settings.FlutterSettings;
+import io.flutter.utils.OpenApiUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.After;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -104,7 +106,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       FlutterSettings.getInstance().setFormatCodeOnSave(false);
       final RecordingSaveActionsManager manager = new RecordingSaveActionsManager(project, testDisposable, true);
       manager.handleBeforeDocumentSaving(document);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertTrue(manager.executedProcessors.isEmpty());
     });
@@ -119,7 +121,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       FlutterSettings.getInstance().setFormatCodeOnSave(true);
       final RecordingSaveActionsManager manager = new RecordingSaveActionsManager(project, testDisposable, true);
       manager.handleBeforeDocumentSaving(document);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertTrue(manager.executedProcessors.isEmpty());
     });
@@ -134,7 +136,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       FlutterSettings.getInstance().setFormatCodeOnSave(true);
       final RecordingSaveActionsManager manager = new RecordingSaveActionsManager(project, testDisposable, false);
       manager.handleBeforeDocumentSaving(document);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertTrue(manager.executedProcessors.isEmpty());
     });
@@ -149,7 +151,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       FlutterSettings.getInstance().setFormatCodeOnSave(true);
       final RecordingSaveActionsManager manager = new RecordingSaveActionsManager(project, testDisposable, true);
       manager.handleBeforeDocumentSaving(document);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertTrue(manager.executedProcessors.isEmpty());
     });
@@ -170,7 +172,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
         PsiDocumentManager.getInstance(project).commitDocument(document);
       });
       FileDocumentManager.getInstance().saveDocument(document);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertEquals(1, manager.executedProcessors.size());
       final AbstractLayoutCodeProcessor processor = manager.executedProcessors.get(0);
@@ -216,7 +218,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
 
       FlutterSettings.getInstance().setFormatCodeOnSave(true);
       manager.performFormatAndSave(document, psiFile, true);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       // postRunnable must NOT save immediately before the async formatter delivers its edit.
       assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
@@ -226,7 +228,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       CommandProcessor.getInstance().runUndoTransparentAction(
         () -> WriteAction.run(() -> document.setText("void main() {}\n"))
       );
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
       assertEquals("void main() {}\n", document.getText());
@@ -248,14 +250,14 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       manager.onRunProcessor = Runnable::run;
 
       manager.performFormatAndSave(document, psiFile, false);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       // Simulate a DocumentMerger applying multiple edits within a single undo-transparent action.
       CommandProcessor.getInstance().runUndoTransparentAction(() -> WriteAction.run(() -> {
         document.replaceString(4, 7, " ");
         document.replaceString(13, 15, "");
       }));
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertEquals("void main() {}\n", document.getText());
       assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
@@ -282,7 +284,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
 
       FlutterSettings.getInstance().setFormatCodeOnSave(true);
       manager.performFormatAndSave(document, psiFile, false);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
       assertEquals(1, saveCount.get());
@@ -355,7 +357,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       manager.onRunProcessor = Runnable::run;
 
       manager.performFormatAndSave(document, psiFile, false);
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       // Async formatting queues the deferred save on the EDT.
       CommandProcessor.getInstance().runUndoTransparentAction(
@@ -363,7 +365,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       );
       // Before that queued save executes, a user edit arrives.
       WriteAction.run(() -> document.setText("void main() { /* wip */ }\n"));
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
       assertEquals(0, saveCount.get());
@@ -500,7 +502,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       CommandProcessor.getInstance().runUndoTransparentAction(
         () -> WriteAction.run(() -> document.setText("void main() {}\n"))
       );
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+      flushInvokeLater();
 
       assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
       assertEquals(0, saveCount.get());
@@ -562,6 +564,12 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
       }
     });
     return count;
+  }
+
+  private static void flushInvokeLater() {
+    final AtomicBoolean flushed = new AtomicBoolean(false);
+    OpenApiUtils.safeInvokeLater(() -> flushed.set(true));
+    assertTrue("Timed out flushing EDT invokeLater queue", waitForCondition(flushed::get, 5_000));
   }
 
   private static boolean waitForCondition(@NotNull BooleanSupplier condition, long timeoutMs) {
