@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const run = require('./assign-reviewers.js');
-const {classify, pickReviewer, decide, loadConfig} = run;
+const {classify, pickReviewer, decide, quickSkip, loadConfig} = run;
 
 // Mirrors .github/assign-reviewers.yml, so the tests don't depend on a YAML parser.
 // A separate test (below) checks the real file when `yq` is installed.
@@ -154,12 +154,23 @@ test('decide: drive-by reviews and the bot\'s own removals do not block', () => 
   assert.equal(d.action, 'request');
 });
 
+test('quickSkip: decides from the PR alone when it can', () => {
+  assert.equal(quickSkip(pr({draft: true}), config), 'draft');
+  assert.equal(quickSkip(pr({labels: [{name: 'blocked'}]}), config), 'skip label');
+  assert.equal(quickSkip(pr({requested_teams: [{slug: 'x'}]}), config), 'team review requested');
+  assert.equal(quickSkip(pr({requested_reviewers: users('jwren')}), config), 'reviewer already chosen');
+  // The CODEOWNERS requests, or none at all, need the full decision.
+  assert.equal(quickSkip(pr({requested_reviewers: users('pq', 'helin24')}), config), null);
+  assert.equal(quickSkip(pr({user: {login: 'pq'}, requested_reviewers: users('helin24')}), config), null);
+  assert.equal(quickSkip(pr(), config), null);
+});
+
 // --- run(): fail-closed and write behavior, with a fake GitHub client ---
 
 // `freshChanges` simulates edits made between the first read and the re-check
 // right before writing: {prNumber: {field: value}}.
 function fakeGitHub(prs, freshChanges = {}) {
-  const calls = {request: [], remove: [], get: 0};
+  const calls = {request: [], remove: [], get: 0, details: 0};
   const byNumber = Object.fromEntries(prs.map((p) => [p.number, p]));
   const rest = {
     pulls: {
@@ -175,7 +186,11 @@ function fakeGitHub(prs, freshChanges = {}) {
     },
     issues: {listEventsForTimeline: 'timeline'},
   };
-  const paginate = async (fn) => (fn === 'list' ? prs : []);
+  const paginate = async (fn) => {
+    if (fn === 'list') return prs;
+    calls.details++; // files, reviews, or timeline
+    return [];
+  };
   return {github: {rest, paginate}, calls};
 }
 
@@ -234,6 +249,26 @@ test('run: does not write if a team was requested since the first read', async (
   const out = await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
   assert.equal(calls.request.length, 0);
   assert.equal(out.rows[0].applied, false);
+});
+
+test('run: skips hand-picked PRs without loading their details', async () => {
+  const {github, calls} = fakeGitHub([pr({number: 11, requested_reviewers: users('jwren')})]);
+  const out = await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
+  assert.equal(calls.details, 0);
+  assert.equal(out.rows[0].d.reason, 'reviewer already chosen');
+  assert.equal(calls.request.length, 0);
+});
+
+test('run: an invalid ASSIGN_SINCE fails instead of silently doing nothing', async () => {
+  const {github, calls} = fakeGitHub([pr({number: 11})]);
+  let message = '';
+  try {
+    await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-13-45'}});
+  } catch (e) {
+    message = e.message;
+  }
+  assert.match(message, /ASSIGN_SINCE must be an ISO timestamp/);
+  assert.equal(calls.request.length, 0);
 });
 
 test('run: write cap stops after maxWritesPerRun', async () => {

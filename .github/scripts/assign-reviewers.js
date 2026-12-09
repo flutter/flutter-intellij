@@ -176,10 +176,33 @@ function decision(action, reason, {lane = null, add = [], remove = []} = {}) {
 }
 
 /** Why a PR should be left alone, or null if it shouldn't. */
-function reasonToSkip(pr, reviews, timeline, config) {
+/** The requests CODEOWNERS would make on this PR (its owners minus the author). */
+function codeownersRequestsFor(pr, config) {
+  const author = normalize(pr.user && pr.user.login);
+  return config.codeowners.map(normalize).filter((login) => login !== author);
+}
+
+/**
+ * Skip checks that only need the PR itself, so run() can skip a PR before
+ * making the extra API calls for its files, reviews, and timeline.
+ * Returns why the PR should be left alone, or null.
+ */
+function quickSkip(pr, config) {
   if (pr.draft) return 'draft';
   if (hasLabel(pr, config.skipLabels)) return 'skip label';
   if ((pr.requested_teams || []).length > 0) return 'team review requested';
+
+  // Someone picked reviewers by hand (anything other than the CODEOWNERS requests).
+  const requested = loginsOf(pr.requested_reviewers);
+  if (requested.length > 0 && !sameMembers(requested, codeownersRequestsFor(pr, config))) {
+    return 'reviewer already chosen';
+  }
+  return null;
+}
+
+function reasonToSkip(pr, reviews, timeline, config) {
+  const quick = quickSkip(pr, config);
+  if (quick) return quick;
 
   const author = normalize(pr.user && pr.user.login);
   const reviewers = allReviewers(config);
@@ -227,8 +250,7 @@ function decide({pr, files, reviews, timeline, away, config}) {
   }
 
   // Exactly the CODEOWNERS requests: trim them down to the one reviewer.
-  const codeownersRequests = config.codeowners.map(normalize).filter((login) => login !== author);
-  if (sameMembers(requested, codeownersRequests)) {
+  if (sameMembers(requested, codeownersRequestsFor(pr, config))) {
     const add = requested.includes(reviewer) ? [] : [reviewer];
     const remove = requested.filter((login) => login !== reviewer);
     if (add.length === 0 && remove.length === 0) {
@@ -237,7 +259,8 @@ function decide({pr, files, reviews, timeline, away, config}) {
     return decision('trim', 'trim CODEOWNERS requests', {lane, add, remove});
   }
 
-  // Someone picked reviewers by hand.
+  // Someone picked reviewers by hand. (quickSkip() normally catches this
+  // earlier; kept here so decide() is complete on its own.)
   return decision('skip', 'reviewer already chosen', {lane});
 }
 
@@ -270,11 +293,18 @@ function readSettings(env, core, config) {
   // Fail closed: only an explicit 'false' turns off dry run.
   const live = env.ASSIGN_DRY_RUN === 'false';
   const canaryWrite = onlyPr !== null && env.FORCE_WRITE === 'true';
-  const since = env.ASSIGN_SINCE ? new Date(env.ASSIGN_SINCE) : null;
+  let since = null;
+  if (env.ASSIGN_SINCE) {
+    // Fail loudly on a typo rather than quietly doing nothing.
+    since = new Date(env.ASSIGN_SINCE);
+    if (isNaN(since.getTime())) {
+      throw new Error(`ASSIGN_SINCE must be an ISO timestamp, got "${env.ASSIGN_SINCE}"`);
+    }
+  }
   return {
     onlyPr,
     write: live || canaryWrite,
-    since: since && !isNaN(since.getTime()) ? since : null,
+    since,
     away: parseAway(env.REVIEWERS_AWAY, core, config),
   };
 }
@@ -362,6 +392,13 @@ async function run({github, context, core, env = process.env, config = loadConfi
 
   for (const pr of await loadPullRequests(github, repoRef, settings)) {
     try {
+      // Skip cheaply when the PR alone is enough to decide.
+      const quick = quickSkip(pr, config);
+      if (quick) {
+        rows.push({pr, d: decision('skip', quick), applied: false});
+        continue;
+      }
+
       const details = await loadDetails(github, repoRef, pr.number);
       const d = decide({pr, ...details, away: settings.away, config});
       let applied = false;
@@ -396,4 +433,5 @@ module.exports.loadConfig = loadConfig;
 module.exports.classify = classify;
 module.exports.pickReviewer = pickReviewer;
 module.exports.decide = decide;
+module.exports.quickSkip = quickSkip;
 module.exports.parseAway = parseAway;

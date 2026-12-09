@@ -50,4 +50,4 @@ node --test .github/scripts/*.test.js
 ```
 
 ## Failures
-A run fails (red X) when a PR has no available reviewer, an API call fails, or more than 5 PRs would change in one run. GitHub emails whoever last edited the `cron` line.
+A run fails (red X) when a PR has no available reviewer, an API call fails (after retries), `only_pr` or `ASSIGN_SINCE` is invalid, or more than 5 PRs would change in one run. GitHub emails whoever last edited the `cron` line.
