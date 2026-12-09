@@ -117,10 +117,16 @@ object AnalyticsConstants {
   val SELECTION_CHANGED = BooleanValue("selectionChanged")
 
   /**
-   * The action id reported when a notification is turned away with one of its own links ("Dismiss", "Hide"); the
-   * event's place says which notification. Closing a notification any other way isn't reported.
+   * The action id reported when a notification is turned away with one of its own links ("Dismiss", "Hide", "No
+   * thanks"); the event's place says which notification. Closing a notification any other way isn't reported.
    */
   const val NOTIFICATION_DISMISS_ID = "flutter.notification.dismiss"
+
+  /**
+   * The action id reported when a notification's link to a web page about it is clicked ("Learn More", "More Info");
+   * the event's place says which notification.
+   */
+  const val NOTIFICATION_LEARN_MORE_ID = "flutter.notification.learnMore"
 
   /** Test session fields: which tests a session runs, and whether they're integration tests. */
   val TEST_SCOPE = StringValue("testScope")

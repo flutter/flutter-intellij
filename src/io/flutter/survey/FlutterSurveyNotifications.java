@@ -5,6 +5,7 @@
  */
 package io.flutter.survey;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.notification.Notification;
@@ -22,6 +23,8 @@ import com.jetbrains.lang.dart.sdk.DartSdk;
 import icons.FlutterIcons;
 import io.flutter.FlutterMessages;
 import io.flutter.FlutterUtils;
+import io.flutter.analytics.Analytics;
+import io.flutter.analytics.AnalyticsConstants;
 import io.flutter.pub.PubRoot;
 import io.flutter.sdk.FlutterSdk;
 import io.flutter.sdk.FlutterSdkVersion;
@@ -31,6 +34,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public class FlutterSurveyNotifications {
   private static final int NOTIFICATION_DELAY_IN_SECS = 3;
@@ -40,6 +44,10 @@ public class FlutterSurveyNotifications {
 
   private static final String SURVEY_ACTION_TEXT = "Take survey";
   private static final String SURVEY_DISMISSAL_TEXT = "No thanks";
+
+  /** The analytics place of clicks on the survey prompt's actions, and the id of its "Take survey" action. */
+  static final String PLACE = "FlutterSurveyNotification"; //NON-NLS
+  static final String TAKE_SURVEY_ID = "flutter.survey.take"; //NON-NLS
 
   interface FlutterSurveyNotifier {
     void prompt();
@@ -92,6 +100,28 @@ public class FlutterSurveyNotifications {
     // Or, if the survey has already been taken.
     if (properties.getBoolean(survey.uniqueId)) return;
 
+    final Notification notification = createSurveyNotification(survey, properties, BrowserUtil::browse);
+
+    // Display the prompt after a short delay.
+    try (var scheduler = Executors.newSingleThreadScheduledExecutor()) {
+      scheduler.schedule(() -> {
+        if (!myProject.isDisposed()) {
+          Notifications.Bus.notify(notification, myProject);
+        }
+      }, NOTIFICATION_DELAY_IN_SECS, TimeUnit.SECONDS);
+      scheduler.shutdown();
+    }
+  }
+
+  /**
+   * The survey prompt. Its actions report action events with the prompt as their place: never which survey, or its URL.
+   *
+   * @param browse opens the survey's URL.
+   */
+  @VisibleForTesting
+  @NotNull Notification createSurveyNotification(@NotNull FlutterSurvey survey,
+                                                 @NotNull PropertiesComponent properties,
+                                                 @NotNull Consumer<String> browse) {
     final Notification notification = new Notification(
       FlutterMessages.FLUTTER_NOTIFICATION_GROUP_ID, survey.title, "", NotificationType.INFORMATION
     ).setIcon(FlutterIcons.Flutter);
@@ -99,6 +129,7 @@ public class FlutterSurveyNotifications {
     notification.addAction(new AnAction(SURVEY_ACTION_TEXT) {
       @Override
       public void actionPerformed(@NotNull AnActionEvent event) {
+        Analytics.reportClick(myProject, TAKE_SURVEY_ID, PLACE);
         properties.setValue(survey.uniqueId, true);
         notification.expire();
 
@@ -122,26 +153,19 @@ public class FlutterSurveyNotifications {
         }
 
         String url = stringBuilder.toString();
-        BrowserUtil.browse(url);
+        browse.accept(url);
       }
     });
 
     notification.addAction(new AnAction(SURVEY_DISMISSAL_TEXT) {
       @Override
       public void actionPerformed(@NotNull AnActionEvent event) {
+        Analytics.reportClick(myProject, AnalyticsConstants.NOTIFICATION_DISMISS_ID, PLACE);
         properties.setValue(survey.uniqueId, true);
         notification.expire();
       }
     });
 
-    // Display the prompt after a short delay.
-    try (var scheduler = Executors.newSingleThreadScheduledExecutor()) {
-      scheduler.schedule(() -> {
-        if (!myProject.isDisposed()) {
-          Notifications.Bus.notify(notification, myProject);
-        }
-      }, NOTIFICATION_DELAY_IN_SECS, TimeUnit.SECONDS);
-      scheduler.shutdown();
-    }
+    return notification;
   }
 }

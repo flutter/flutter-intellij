@@ -18,7 +18,7 @@ Configures, launches, and manages Flutter application execution processes (Run, 
 - [`FlutterRunConfigurationProducer`](FlutterRunConfigurationProducer.java)
 - [`FlutterRunConfigurationType`](FlutterRunConfigurationType.java)
 - [`FlutterRunner`](FlutterRunner.java): the `LaunchState.Runner<SdkRunConfig>` program runner; runs only when a Flutter SDK is configured.
-- [`FlutterRunNotifications`](FlutterRunNotifications.java)
+- [`FlutterRunNotifications`](FlutterRunNotifications.java): shows the hot reload tip the first time an app launched from the project connects to its VM (with Run or Debug, in debug or profile mode). A click on its "Learn More" action reports `flutter.notification.learnMore` with `place=FlutterFirstReloadNotification` (see [`analytics`](../analytics/ABOUT.md)); `createFirstReloadNotification` builds it, and is `@VisibleForTesting`.
 - [`LaunchState`](LaunchState.java), with nested `LaunchState.Runner` (base program runner), `LaunchState.CreateAppCallback` (creates the `FlutterApp` for a device) and `LaunchState.RunConfig`.
 - [`MainFile`](MainFile.java)
 - [`ObservatoryFile`](ObservatoryFile.java)
