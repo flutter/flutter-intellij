@@ -32,6 +32,6 @@ Key files:
 
 ## Side Effects
 - `FlutterConsoleLogManager.initConsolePreferences` enables console soft wrapping in `EditorSettingsExternalizable` once per IDE install. The `io.flutter.console.preferencesSet` `PropertiesComponent` flag prevents it from running again.
-- FlutterConsoleLogManager queues text to be rendered asynchronously in the IDE's ConsoleView. It raises IDE notifications (through the `deeplink` notification group) only for `DevToolsDeepLinkProperty` nodes.
+- FlutterConsoleLogManager queues text to be rendered asynchronously in the IDE's ConsoleView. It raises IDE notifications (through the `deeplink` notification group) only for `DevToolsDeepLinkProperty` nodes. A click on such a notification's "Inspect Widget" action reports `flutter.inspector.inspectWidget` with `place=FlutterErrorNotification` (see [`analytics`](../analytics/ABOUT.md)), never the error's text; `createDeepLinkNotification` builds the notification, and is `@VisibleForTesting`.
 - `PluginLogger.initLogger` creates or appends to `dash.log` in the IDE log directory, but only when no existing handler is found. The file rotates at 10 MB across 5 files.
 - `PluginLogger.updateLogLevel` globally sets the `io.flutter` root logger level (ALL when verbose logging is on, otherwise INFO). It skips the change for the Jmix logger wrapper and swallows `setLevel` failures from third-party wrappers.
