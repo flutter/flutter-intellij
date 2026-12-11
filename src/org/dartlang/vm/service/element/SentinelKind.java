@@ -20,7 +20,7 @@ package org.dartlang.vm.service.element;
 public enum SentinelKind {
 
   /**
-   * Indicates that a variable or field is in the process of being initialized.
+   * Deprecated since version 4.15 of the protocol. The VM no longer emits this sentinel.
    */
   BeingInitialized,
 

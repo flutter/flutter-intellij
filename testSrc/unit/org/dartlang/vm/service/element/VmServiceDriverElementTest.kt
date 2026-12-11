@@ -13,6 +13,43 @@ import junit.framework.TestCase
 
 class VmServiceDriverElementTest : TestCase() {
 
+  fun testClosureReceiverOnInstancesAndReferences() {
+    val closure = JsonObject().apply {
+      addProperty("kind", "Closure")
+    }
+    assertNull(Instance(closure).closureReceiver)
+    assertNull(InstanceRef(closure).closureReceiver)
+
+    closure.add("closureReceiver", JsonObject().apply {
+      addProperty("type", "@Instance")
+      addProperty("id", "objects/receiver")
+      addProperty("kind", "PlainInstance")
+    })
+    assertEquals("objects/receiver", Instance(closure).closureReceiver?.id)
+    assertEquals("objects/receiver", InstanceRef(closure).closureReceiver?.id)
+  }
+
+  fun testFunctionOnCodeAndCodeReferences() {
+    val code = JsonObject()
+    assertNull(Code(code).function)
+    assertNull(CodeRef(code).function)
+
+    code.add("function", JsonObject().apply {
+      addProperty("type", "@Function")
+      addProperty("id", "functions/42")
+      addProperty("name", "run")
+    })
+    assertEquals("functions/42", Code(code).function?.id)
+    assertEquals("functions/42", CodeRef(code).function?.id)
+  }
+
+  fun testDeprecatedBeingInitializedSentinelRemainsDecodable() {
+    val sentinel = Sentinel(JsonObject().apply {
+      addProperty("kind", "BeingInitialized")
+    })
+    assertEquals(SentinelKind.BeingInitialized, sentinel.kind)
+  }
+
   fun testSourceReportRangeBranchCoverage() {
     val range = SourceReportRange(JsonObject().apply {
       add("branchCoverage", JsonObject().apply {
