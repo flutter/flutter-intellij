@@ -38,6 +38,12 @@ public class CodeRef extends ObjRef {
     }
   }
 
+  /** The function corresponding to this code object, if present. */
+  public FuncRef getFunction() {
+    JsonObject function = json.getAsJsonObject("function");
+    return function == null ? null : new FuncRef(function);
+  }
+
   /**
    * A name for this code object.
    */
