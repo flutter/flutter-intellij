@@ -5,46 +5,63 @@
  */
 package io.flutter.editor;
 
-import com.intellij.application.options.CodeStyle;
-import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor;
+import com.intellij.codeInsight.actions.OptimizeImportsProcessor;
+import com.intellij.codeInsight.actions.ReformatCodeProcessor;
+import com.intellij.formatting.service.AsyncDocumentFormattingService;
+import com.intellij.formatting.service.FormattingService;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationInfo;
+import com.intellij.openapi.command.CommandProcessor;
 import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.event.DocumentEvent;
+import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileDocumentManagerListener;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleUtil;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
-import com.intellij.util.PsiErrorElementUtil;
+import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.messages.MessageBus;
 import com.intellij.util.messages.MessageBusConnection;
-import com.jetbrains.lang.dart.DartLanguage;
-import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
-import com.jetbrains.lang.dart.assists.AssistUtils;
 import io.flutter.FlutterUtils;
 import io.flutter.dart.DartPlugin;
 import io.flutter.settings.FlutterSettings;
 import io.flutter.utils.OpenApiUtils;
-import org.dartlang.analysis.server.protocol.SourceEdit;
-import org.dartlang.analysis.server.protocol.SourceFileEdit;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.Collections;
-import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A manager class to run actions on save (formatting, organize imports, ...).
  */
-public class FlutterSaveActionsManager {
+public class FlutterSaveActionsManager implements Disposable {
+
+  /**
+   * IntelliJ Platform baseline where {@code AbstractLayoutCodeProcessor} waits for
+   * {@link AsyncDocumentFormattingService} tasks before invoking {@code postRunnable} (IJPL-29913).
+   * TODO: Remove the deferred-save workaround once {@code sinceBuild >= 262}.
+   */
+  private static final int ASYNC_FORMAT_STRUCTURED_WAIT_BASELINE = 262;
+  private static final long ASYNC_FORMAT_FALLBACK_SAVE_DELAY_MS = 1_000;
 
   /**
    * Initialize the save actions manager for the given project.
    */
   public static void init(@NotNull Project project) {
-    // Call getInstance() will init FlutterSaveActionsManager for the given project by calling the private constructor below.
+    // Call getInstance() will init FlutterSaveActionsManager for the given project by calling the constructor below.
     getInstance(project);
   }
 
@@ -54,12 +71,27 @@ public class FlutterSaveActionsManager {
   }
 
   private final @NotNull Project myProject;
+  private volatile boolean myDisposed;
+  private final @NotNull Set<Document> myPendingDocuments =
+    Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+  private final @NotNull Set<Document> mySavingDocuments =
+    Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
-  private FlutterSaveActionsManager(@NotNull Project project) {
+  public FlutterSaveActionsManager(@NotNull Project project) {
     this.myProject = project;
+    subscribeToDocumentSaves(project);
+  }
 
+  @VisibleForTesting
+  FlutterSaveActionsManager(@NotNull Project project, @NotNull Disposable parentDisposable) {
+    this.myProject = project;
+    Disposer.register(parentDisposable, this);
+    subscribeToDocumentSaves(project);
+  }
+
+  private void subscribeToDocumentSaves(@NotNull Project project) {
     final MessageBus bus = project.getMessageBus();
-    final MessageBusConnection connection = bus.connect();
+    final MessageBusConnection connection = bus.connect(this);
     connection.subscribe(FileDocumentManagerListener.TOPIC, new FileDocumentManagerListener() {
       @Override
       public void beforeDocumentSaving(@NotNull Document document) {
@@ -73,132 +105,212 @@ public class FlutterSaveActionsManager {
     });
   }
 
-  private void handleBeforeDocumentSaving(@NotNull Document document) {
+  @Override
+  public void dispose() {
+    myDisposed = true;
+  }
+
+  @VisibleForTesting
+  void handleBeforeDocumentSaving(@NotNull Document document) {
+    if (mySavingDocuments.contains(document) || myPendingDocuments.contains(document)) {
+      return;
+    }
+
     final FlutterSettings settings = FlutterSettings.getInstance();
-    if (!settings.isFormatCodeOnSave()) {
+    if (!settings.isFormatCodeOnSave() || myDisposed || !myProject.isInitialized() || myProject.isDisposed()) {
       return;
     }
 
-    if (!myProject.isInitialized() || myProject.isDisposed()) {
+    final PsiFile psiFile = getFormattablePsiFile(document);
+    if (psiFile == null) {
       return;
     }
 
+    scheduleFormatAndSave(document, psiFile, settings.isOrganizeImportsOnSave());
+  }
+
+  @Nullable
+  private PsiFile getFormattablePsiFile(@NotNull Document document) {
     final VirtualFile file = FileDocumentManager.getInstance().getFile(document);
-    if (file == null) {
-      return;
-    }
-
-    if (!FlutterUtils.isDartFile(file)) {
-      return;
+    if (file == null || !FlutterUtils.isDartFile(file)) {
+      return null;
     }
 
     final PsiFile psiFile = PsiDocumentManager.getInstance(myProject).getPsiFile(document);
     if (psiFile == null || !psiFile.isValid()) {
-      return;
+      return null;
     }
 
     final Module module = ModuleUtil.findModuleForFile(file, myProject);
-    if (module == null) {
-      return;
+    if (module == null || !isDartSdkEnabled(module) || hasSyntaxErrors(psiFile)) {
+      return null;
     }
 
-    if (!DartPlugin.isDartSdkEnabled(module)) {
-      return;
-    }
-
-    // check for errors
-    if (PsiErrorElementUtil.hasErrors(myProject, psiFile.getVirtualFile())) {
-      return;
-    }
-
-    if (DartAnalysisServerService.getInstance(myProject).serverReadyForRequest()) {
-      if (settings.isOrganizeImportsOnSave()) {
-        performOrganizeThenFormat(document, file, psiFile);
-      }
-      else {
-        performFormat(document, file, false, psiFile);
-      }
-    }
+    return psiFile;
   }
 
-  private void performOrganizeThenFormat(@NotNull Document document, @NotNull VirtualFile file, @NotNull PsiFile psiFile) {
-    final String filePath = file.getPath();
-    final SourceFileEdit fileEdit = DartAnalysisServerService.getInstance(myProject).edit_organizeDirectives(filePath);
-
-    if (fileEdit != null) {
-      OpenApiUtils.safeInvokeLater(() -> {
-        if (myProject.isDisposed()) {
-          return;
-        }
-
-        WriteCommandAction.writeCommandAction(myProject).run(() -> {
-          if (myProject.isDisposed()) {
-            return;
-          }
-
-          AssistUtils.applySourceEdits(myProject, file, document, fileEdit.getEdits(), Collections.emptySet());
-
-          // Committing a document here is required in order to guarantee that DartPostFormatProcessor.processText() is called afterwards.
-          PsiDocumentManager.getInstance(myProject).commitDocument(document);
-
-          // Run this in an invoke later so that we don't exeucte the initial part of performFormat in a write action.
-          //noinspection CodeBlock2Expr
-          OpenApiUtils.safeInvokeLater(() -> {
-            performFormat(document, file, true, psiFile);
-          });
-        });
-      });
-    }
-  }
-
-  private void performFormat(@NotNull Document document, @NotNull VirtualFile file, boolean reSave, @NotNull PsiFile psiFile) {
-    final int lineLength = getRightMargin(psiFile);
-    final DartAnalysisServerService das = DartAnalysisServerService.getInstance(myProject);
-
-    das.updateFilesContent();
-
-    final DartAnalysisServerService.FormatResult formatResult = das.edit_format(file, 0, 0, lineLength);
-
-    if (formatResult == null) {
-      if (reSave) {
-        FileDocumentManager.getInstance().saveDocument(document);
-      }
-      return;
-    }
-
+  private void scheduleFormatAndSave(@NotNull Document document, @NotNull PsiFile psiFile, boolean organizeImports) {
+    final VirtualFile file = psiFile.getVirtualFile();
+    myPendingDocuments.add(document);
     OpenApiUtils.safeInvokeLater(() -> {
-      if (myProject.isDisposed()) {
+      myPendingDocuments.remove(document);
+      if (myDisposed || myProject.isDisposed() || !psiFile.isValid() || file == null || !file.isValid()) {
+        return;
+      }
+      PsiDocumentManager.getInstance(myProject).commitDocument(document);
+      if (hasSyntaxErrors(psiFile)) {
         return;
       }
 
-      WriteCommandAction.writeCommandAction(myProject).run(() -> {
-        if (myProject.isDisposed()) {
-          return;
-        }
-
-        boolean didFormat = false;
-
-        final List<SourceEdit> edits = formatResult.getEdits();
-        if (edits != null && edits.size() == 1) {
-          final String replacement = StringUtil.convertLineSeparators(edits.get(0).getReplacement());
-          document.replaceString(0, document.getTextLength(), replacement);
-          PsiDocumentManager.getInstance(myProject).commitDocument(document);
-
-          didFormat = true;
-        }
-
-        // Don't perform the save in a write action - it could invoke EDT work.
-        if (reSave || didFormat) {
-          //noinspection CodeBlock2Expr
-          OpenApiUtils.safeInvokeLater(() -> {
-            FileDocumentManager.getInstance().saveDocument(document);
-          });
-        }
-      });
+      performFormatAndSave(document, psiFile, organizeImports);
     });
   }
 
-  private static int getRightMargin(@NotNull PsiFile psiFile) {
-    return CodeStyle.getLanguageSettings(psiFile, DartLanguage.INSTANCE).RIGHT_MARGIN;
+  private static boolean hasSyntaxErrors(@NotNull PsiFile psiFile) {
+    // Use PsiTreeUtil.hasErrorElements directly rather than PsiErrorElementUtil.hasErrors,
+    // because DartHighlightingErrorFilter suppresses PSI error elements for in-project Dart files.
+    return Boolean.TRUE.equals(OpenApiUtils.safeRunReadAction(() -> PsiTreeUtil.hasErrorElements(psiFile)));
+  }
+
+  @VisibleForTesting
+  void performFormatAndSave(@NotNull Document document, @NotNull PsiFile psiFile, boolean organizeImports) {
+    final AbstractLayoutCodeProcessor processor = createProcessor(psiFile, organizeImports);
+    final Runnable postRunnable = shouldDeferSaveForAsyncFormatting(psiFile)
+                                  ? () -> saveAfterAsyncFormat(document)
+                                  : () -> saveDocumentWithGuard(document);
+    runProcessor(processor, postRunnable);
+  }
+
+  private void saveAfterAsyncFormat(@NotNull Document document) {
+    if (myDisposed || myProject.isDisposed()) {
+      return;
+    }
+    final long stampAtStart = document.getModificationStamp();
+    final Disposable disposable = Disposer.newDisposable("FlutterSaveActionsManager.asyncSave");
+    Disposer.register(this, disposable);
+
+    final AtomicBoolean done = new AtomicBoolean(false);
+
+    // Fallback: if formatting returns no edits (e.g. only OptimizeImports changed the file),
+    // save after a short delay as long as the user hasn't modified the document.
+    final ScheduledFuture<?> fallback = AppExecutorUtil.getAppScheduledExecutorService().schedule(
+      () -> OpenApiUtils.safeInvokeLater(() -> {
+        if (done.compareAndSet(false, true)) {
+          Disposer.dispose(disposable);
+          if (document.getModificationStamp() == stampAtStart
+              && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
+            saveDocumentWithGuard(document);
+          }
+        }
+      }),
+      getAsyncFormatFallbackSaveDelayMs(),
+      TimeUnit.MILLISECONDS
+    );
+    Disposer.register(disposable, () -> {
+      done.set(true);
+      fallback.cancel(false);
+    });
+
+    // AsyncDocumentFormattingService applies formatted text inside runUndoTransparentAction.
+    // Save once that edit arrives, or cancel if the user starts typing a normal edit.
+    document.addDocumentListener(new DocumentListener() {
+      @Override
+      public void documentChanged(@NotNull DocumentEvent event) {
+        if (!done.compareAndSet(false, true)) {
+          return;
+        }
+        Disposer.dispose(disposable);
+        if (!CommandProcessor.getInstance().isUndoTransparentActionInProgress()) {
+          return;
+        }
+        final long stampAfterFormat = document.getModificationStamp();
+        OpenApiUtils.safeInvokeLater(() -> {
+          if (document.getModificationStamp() == stampAfterFormat
+              && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
+            saveDocumentWithGuard(document);
+          }
+        });
+      }
+    }, disposable);
+  }
+
+  private void saveDocumentWithGuard(@NotNull Document document) {
+    if (myDisposed || myProject.isDisposed() || !document.isWritable()) {
+      return;
+    }
+    mySavingDocuments.add(document);
+    try {
+      FileDocumentManager.getInstance().saveDocument(document);
+    }
+    finally {
+      mySavingDocuments.remove(document);
+    }
+  }
+
+  /**
+   * Returns true on IntelliJ Platform builds older than {@value #ASYNC_FORMAT_STRUCTURED_WAIT_BASELINE}
+   * (before IJPL-29913) when the active {@link FormattingService} for {@code psiFile} is an
+   * {@link AsyncDocumentFormattingService} (such as {@code LspFormattingService}).
+   * <p>
+   * On those builds, {@link ReformatCodeProcessor} runs its {@code postRunnable} before async
+   * formatting applies its edits to the document. Saving immediately inside {@code postRunnable}
+   * both leaves the formatted file unsaved and clears its content overlay mid-request, which causes
+   * the Dart analysis server to abort {@code textDocument/formatting} with {@code ContentModified}
+   * when imports were just modified by {@link OptimizeImportsProcessor}.
+   */
+  @VisibleForTesting
+  boolean shouldDeferSaveForAsyncFormatting(@NotNull PsiFile psiFile) {
+    if (getPlatformBaselineVersion() >= ASYNC_FORMAT_STRUCTURED_WAIT_BASELINE) {
+      return false;
+    }
+    return isAsyncFormattingService(psiFile);
+  }
+
+  @VisibleForTesting
+  int getPlatformBaselineVersion() {
+    return ApplicationInfo.getInstance().getBuild().getBaselineVersion();
+  }
+
+  @VisibleForTesting
+  boolean isAsyncFormattingService(@NotNull PsiFile psiFile) {
+    return Boolean.TRUE.equals(OpenApiUtils.safeRunReadAction(() -> {
+      for (FormattingService service : FormattingService.EP_NAME.getExtensionList()) {
+        if (service.canFormat(psiFile)) {
+          return service instanceof AsyncDocumentFormattingService;
+        }
+      }
+      return false;
+    }));
+  }
+
+  @VisibleForTesting
+  long getAsyncFormatFallbackSaveDelayMs() {
+    return ASYNC_FORMAT_FALLBACK_SAVE_DELAY_MS;
+  }
+
+  @VisibleForTesting
+  @NotNull
+  AbstractLayoutCodeProcessor createProcessor(@NotNull PsiFile psiFile, boolean organizeImports) {
+    if (organizeImports) {
+      return new ReformatCodeProcessor(createOptimizeImportsProcessor(psiFile), false);
+    }
+    return new ReformatCodeProcessor(psiFile, false);
+  }
+
+  @VisibleForTesting
+  @NotNull
+  OptimizeImportsProcessor createOptimizeImportsProcessor(@NotNull PsiFile psiFile) {
+    return new OptimizeImportsProcessor(myProject, psiFile);
+  }
+
+  @VisibleForTesting
+  void runProcessor(@NotNull AbstractLayoutCodeProcessor processor, @NotNull Runnable postRunnable) {
+    processor.setPostRunnable(postRunnable);
+    processor.run();
+  }
+
+  @VisibleForTesting
+  boolean isDartSdkEnabled(@NotNull Module module) {
+    return DartPlugin.isDartSdkEnabled(module);
   }
 }
