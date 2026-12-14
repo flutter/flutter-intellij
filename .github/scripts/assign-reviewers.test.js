@@ -13,9 +13,9 @@ const {classify, pickReviewer, decide, quickSkip, loadConfig} = run;
 // Mirrors .github/assign-reviewers.yml, so the tests don't depend on a YAML parser.
 // A separate test (below) checks the real file when `yq` is installed.
 const RAW_CONFIG = {
-  lanes: {lsp: ['helin24', 'jwren'], build: ['pq'], default: ['pq', 'helin24']},
+  lanes: {lsp: ['helin24'], build: ['pq'], default: ['pq', 'helin24']},
   substitutes: {build: ['helin24']},
-  fallback: ['pq', 'helin24', 'jwren'],
+  fallback: ['pq', 'helin24'],
   codeowners: ['pq', 'helin24'],
   lspAuthors: [],
   buildBotAuthors: ['dependabot[bot]', 'flutteractionsbot'],
@@ -84,17 +84,16 @@ test('pickReviewer: rotates on PR number', () => {
   assert.equal(pickReviewer('default', 10, 'someone', [], config), 'pq');
   assert.equal(pickReviewer('default', 11, 'someone', [], config), 'helin24');
   assert.equal(pickReviewer('lsp', 10, 'someone', [], config), 'helin24');
-  assert.equal(pickReviewer('lsp', 11, 'someone', [], config), 'jwren');
+  assert.equal(pickReviewer('lsp', 11, 'someone', [], config), 'helin24');
 });
 
 test('pickReviewer: excludes author and away, then substitutes, then fallback', () => {
   assert.equal(pickReviewer('default', 10, 'pq', [], config), 'helin24');
-  assert.equal(pickReviewer('lsp', 10, 'helin24', [], config), 'jwren');
+  assert.equal(pickReviewer('lsp', 10, 'helin24', [], config), 'pq');
   assert.equal(pickReviewer('default', 10, 'someone', ['pq'], config), 'helin24');
   assert.equal(pickReviewer('build', 10, 'pq', [], config), 'helin24');
   assert.equal(pickReviewer('build', 10, 'someone', ['pq'], config), 'helin24');
-  assert.equal(pickReviewer('default', 10, 'someone', ['pq', 'helin24'], config), 'jwren');
-  assert.equal(pickReviewer('default', 10, 'jwren', ['pq', 'helin24'], config), null);
+  assert.equal(pickReviewer('default', 10, 'someone', ['pq', 'helin24'], config), null);
 });
 
 const base = {files: [], reviews: [], timeline: [], away: [], config};
@@ -112,25 +111,24 @@ test('decide: trims CODEOWNERS double request', () => {
   assert.deepEqual(d.remove, ['helin24']);
 });
 
-test('decide: LSP PR swaps pq out for helin or jwren', () => {
+test('decide: LSP PR trims pq and keeps helin24', () => {
   const d = decide({...base, pr: pr({number: 11, title: '[lsp] thing', requested_reviewers: users('pq', 'helin24')})});
   assert.equal(d.lane, 'lsp');
-  assert.deepEqual(d.add, ['jwren']);
-  assert.deepEqual(d.remove.sort(), ['helin24', 'pq']);
+  assert.deepEqual(d.add, []);
+  assert.deepEqual(d.remove, ['pq']);
 });
 
 test('decide: maintainer-authored PR (CODEOWNERS requested only the other maintainer)', () => {
-  // helin authors an LSP PR: CODEOWNERS requested pq; the LSP lane minus helin is jwren.
+  // helin authors an LSP PR: CODEOWNERS requested pq; LSP lane minus helin falls back to pq, which is already right.
   const d = decide({...base, pr: pr({user: {login: 'helin24'}, title: 'lsp: x', requested_reviewers: users('pq')})});
-  assert.deepEqual(d.add, ['jwren']);
-  assert.deepEqual(d.remove, ['pq']);
+  assert.equal(d.action, 'none');
   // pq authors a default PR: CODEOWNERS requested helin, which is already right.
   const n = decide({...base, pr: pr({user: {login: 'pq'}, requested_reviewers: users('helin24')})});
   assert.equal(n.action, 'none');
 });
 
 test('decide: leaves manual picks, reviews, removals, drafts, teams and skip labels alone', () => {
-  assert.equal(decide({...base, pr: pr({requested_reviewers: users('jwren')})}).action, 'skip');
+  assert.equal(decide({...base, pr: pr({requested_reviewers: users('someone-else')})}).action, 'skip');
   assert.equal(
     decide({...base, pr: pr({requested_reviewers: users('pq', 'helin24')}), reviews: [{user: {login: 'helin24'}, state: 'COMMENTED'}]}).action,
     'skip',
@@ -158,7 +156,7 @@ test('quickSkip: decides from the PR alone when it can', () => {
   assert.equal(quickSkip(pr({draft: true}), config), 'draft');
   assert.equal(quickSkip(pr({labels: [{name: 'blocked'}]}), config), 'skip label');
   assert.equal(quickSkip(pr({requested_teams: [{slug: 'x'}]}), config), 'team review requested');
-  assert.equal(quickSkip(pr({requested_reviewers: users('jwren')}), config), 'reviewer already chosen');
+  assert.equal(quickSkip(pr({requested_reviewers: users('someone-else')}), config), 'reviewer already chosen');
   // The CODEOWNERS requests, or none at all, need the full decision.
   assert.equal(quickSkip(pr({requested_reviewers: users('pq', 'helin24')}), config), null);
   assert.equal(quickSkip(pr({user: {login: 'pq'}, requested_reviewers: users('helin24')}), config), null);
@@ -216,12 +214,13 @@ test('run: no ASSIGN_SINCE means nothing happens', async () => {
 });
 
 test('run: live mode adds first, then removes; ignores PRs before ASSIGN_SINCE', async () => {
+  const swapConfig = loadConfig({...RAW_CONFIG, lanes: {...RAW_CONFIG.lanes, lsp: ['alice']}});
   const {github, calls} = fakeGitHub([
     pr({number: 11, title: '[lsp] x', requested_reviewers: users('pq', 'helin24')}),
     pr({number: 12, created_at: '2026-10-01T00:00:00Z'}),
   ]);
-  await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
-  assert.deepEqual(calls.request.map((c) => [c.pull_number, c.reviewers]), [[11, ['jwren']]]);
+  await run({github, context, core: fakeCore(), config: swapConfig, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
+  assert.deepEqual(calls.request.map((c) => [c.pull_number, c.reviewers]), [[11, ['alice']]]);
   assert.deepEqual(calls.remove.map((c) => c.pull_number), [11]);
 });
 
@@ -252,7 +251,7 @@ test('run: does not write if a team was requested since the first read', async (
 });
 
 test('run: skips hand-picked PRs without loading their details', async () => {
-  const {github, calls} = fakeGitHub([pr({number: 11, requested_reviewers: users('jwren')})]);
+  const {github, calls} = fakeGitHub([pr({number: 11, requested_reviewers: users('someone-else')})]);
   const out = await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
   assert.equal(calls.details, 0);
   assert.equal(out.rows[0].d.reason, 'reviewer already chosen');

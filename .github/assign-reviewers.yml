@@ -7,7 +7,7 @@
 # Reviewers for each lane. Within a lane the pick rotates on PR number,
 # skipping the PR author and anyone in the REVIEWERS_AWAY repo variable.
 lanes:
-  lsp: [helin24, jwren]
+  lsp: [helin24]
   build: [pq]
   default: [pq, helin24]
 
@@ -16,7 +16,7 @@ substitutes:
   build: [helin24]
 
 # Last resort when a lane and its substitutes are all unavailable.
-fallback: [pq, helin24, jwren]
+fallback: [pq, helin24]
 
 # Who CODEOWNERS (`* @helin24 @pq`) requests today. Used to recognize those
 # requests so they can be trimmed down to one reviewer.
