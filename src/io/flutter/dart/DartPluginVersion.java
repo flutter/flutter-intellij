@@ -20,6 +20,8 @@ import org.jetbrains.annotations.Nullable;
  */
 public class DartPluginVersion implements Comparable<DartPluginVersion> {
 
+  private static final DartPluginVersion NOTIFICATION_ACTION_MIN_VERSION = new DartPluginVersion("508.1.0");
+
   @Nullable
   private final String rawVersionString;
 
@@ -50,5 +52,13 @@ public class DartPluginVersion implements Comparable<DartPluginVersion> {
     } else {
       return major >= 244;
     }
+  }
+
+  /**
+   * Returns {@code true} if the Dart plugin uses a native {@code NotificationAction} button on pre-run analysis error
+   * notifications (introduced in 508.1.0), rather than relying on an inline {@code <a href='open.dart.analysis'>} link.
+   */
+  public boolean usesNotificationActionForAnalysisIssues() {
+    return this.compareTo(NOTIFICATION_ACTION_MIN_VERSION) >= 0;
   }
 }

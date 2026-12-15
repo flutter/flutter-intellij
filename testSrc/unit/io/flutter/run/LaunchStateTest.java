@@ -5,8 +5,10 @@
  */
 package io.flutter.run;
 
+import io.flutter.dart.DartPluginVersion;
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
 public class LaunchStateTest {
@@ -16,6 +18,30 @@ public class LaunchStateTest {
     assertNotNull(
       "setDisplayName not found on RunContentDescriptor — JetBrains may have removed or renamed it",
       LaunchState.getDisplaySetter()
+    );
+  }
+
+  @Test
+  public void analysisIssuesMessageOmitsInlineLinkForModernDartPlugin() {
+    assertEquals(
+      "Analysis issues may affect the execution of 'main.dart'.",
+      LaunchState.getAnalysisIssuesMessage("main.dart", new DartPluginVersion("508.1.0"))
+    );
+    assertEquals(
+      "Analysis issues may affect the execution of 'main.dart'.",
+      LaunchState.getAnalysisIssuesMessage("main.dart", new DartPluginVersion("512.0.0"))
+    );
+  }
+
+  @Test
+  public void analysisIssuesMessageKeepsInlineLinkForLegacyDartPlugin() {
+    assertEquals(
+      "<a href='open.dart.analysis'>Analysis issues</a> may affect the execution of 'main.dart'.",
+      LaunchState.getAnalysisIssuesMessage("main.dart", new DartPluginVersion("508.0.0"))
+    );
+    assertEquals(
+      "<a href='open.dart.analysis'>Analysis issues</a> may affect the execution of 'main.dart'.",
+      LaunchState.getAnalysisIssuesMessage("main.dart", new DartPluginVersion(null))
     );
   }
 }
