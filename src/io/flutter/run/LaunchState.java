@@ -43,7 +43,6 @@ import com.jetbrains.lang.dart.util.DartUrlResolver;
 import io.flutter.FlutterConstants;
 import io.flutter.FlutterUtils;
 import io.flutter.actions.ReloadFlutterApp;
-import io.flutter.dart.DartPlugin;
 import io.flutter.dart.DartPluginVersion;
 import io.flutter.actions.RestartFlutterApp;
 import io.flutter.dart.DartPlugin;
