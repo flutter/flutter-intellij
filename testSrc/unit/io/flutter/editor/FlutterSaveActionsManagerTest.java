@@ -340,6 +340,98 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
   }
 
   @Test
+  public void testLateAsyncFormatAfterFallbackDelayIsStillSaved() throws Exception {
+    run(() -> {
+      final Project project = Objects.requireNonNull(fixture.getProject());
+      final PsiFile psiFile = configurePsiFile("main.dart", "void   main() {}\n");
+      final Document document = getDocument(project, psiFile);
+      FileDocumentManager.getInstance().saveDocument(document);
+      final AtomicInteger saveCount = countSaves(project, document);
+
+      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
+      manager.fallbackDelayMs = 50;
+      manager.listenerTimeoutMs = 5_000;
+      manager.onRunProcessor = Runnable::run;
+
+      manager.performFormatAndSave(document, psiFile, false);
+      // Let the 1s fallback delay fire on the clean document without disposing the listener.
+      dispatchEventsFor(150);
+      assertEquals(0, saveCount.get());
+
+      // A slower async formatting edit arrives before the listener timeout expires.
+      CommandProcessor.getInstance().runUndoTransparentAction(
+        () -> WriteAction.run(() -> document.setText("void main() {}\n"))
+      );
+      flushInvokeLater();
+
+      assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
+      assertEquals("void main() {}\n", document.getText());
+      assertEquals(1, saveCount.get());
+    });
+  }
+
+  @Test
+  public void testLateAsyncFormatAfterFallbackSaveSavesFormattedResult() throws Exception {
+    run(() -> {
+      final Project project = Objects.requireNonNull(fixture.getProject());
+      final PsiFile psiFile = configurePsiFile("main.dart", "import 'dart:math';\nvoid   main() {}\n");
+      final Document document = getDocument(project, psiFile);
+      final AtomicInteger saveCount = countSaves(project, document);
+
+      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
+      manager.fallbackDelayMs = 50;
+      manager.listenerTimeoutMs = 5_000;
+      manager.onRunProcessor = postRunnable -> {
+        WriteAction.run(() -> document.setText("void   main() {}\n"));
+        postRunnable.run();
+      };
+
+      manager.performFormatAndSave(document, psiFile, true);
+      assertTrue("Expected fallback timer to save organized imports",
+                 waitForCondition(() -> !FileDocumentManager.getInstance().isDocumentUnsaved(document), 5_000));
+      assertEquals(1, saveCount.get());
+
+      // Async formatting finishes after the fallback save and before the listener timeout expires.
+      CommandProcessor.getInstance().runUndoTransparentAction(
+        () -> WriteAction.run(() -> document.setText("void main() {}\n"))
+      );
+      flushInvokeLater();
+
+      assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(document));
+      assertEquals("void main() {}\n", document.getText());
+      assertEquals(2, saveCount.get());
+    });
+  }
+
+  @Test
+  public void testListenerTimeoutDisposesListenerSoVeryLateEditIsNotSaved() throws Exception {
+    run(() -> {
+      final Project project = Objects.requireNonNull(fixture.getProject());
+      final PsiFile psiFile = configurePsiFile("main.dart", "void   main() {}\n");
+      final Document document = getDocument(project, psiFile);
+      FileDocumentManager.getInstance().saveDocument(document);
+      final AtomicInteger saveCount = countSaves(project, document);
+
+      final AsyncStubSaveActionsManager manager = new AsyncStubSaveActionsManager(project, testDisposable, 261, true);
+      manager.fallbackDelayMs = 20;
+      manager.listenerTimeoutMs = 60;
+      manager.onRunProcessor = Runnable::run;
+
+      manager.performFormatAndSave(document, psiFile, false);
+      dispatchEventsFor(200);
+
+      // Once the listener timeout expires, later undo-transparent edits must not be auto-saved.
+      CommandProcessor.getInstance().runUndoTransparentAction(
+        () -> WriteAction.run(() -> document.setText("void main() {}\n"))
+      );
+      flushInvokeLater();
+
+      assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(document));
+      assertEquals(0, saveCount.get());
+    });
+  }
+
+  @Test
   public void testDisposeCancelsPendingDeferredSave() throws Exception {
     run(() -> {
       final Project project = Objects.requireNonNull(fixture.getProject());
@@ -457,6 +549,7 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
     private final boolean asyncFormatting;
     private final List<AbstractLayoutCodeProcessor> executedProcessors = new ArrayList<>();
     private long fallbackDelayMs = 50;
+    private long listenerTimeoutMs = 5_000;
     @Nullable
     private Consumer<Runnable> onRunProcessor;
 
@@ -482,6 +575,11 @@ public class FlutterSaveActionsManagerTest extends AbstractDartElementTest {
     @Override
     long getAsyncFormatFallbackSaveDelayMs() {
       return fallbackDelayMs;
+    }
+
+    @Override
+    long getAsyncFormatListenerTimeoutMs() {
+      return listenerTimeoutMs;
     }
 
     @Override

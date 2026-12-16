@@ -56,6 +56,7 @@ public class FlutterSaveActionsManager implements Disposable {
    */
   private static final int ASYNC_FORMAT_STRUCTURED_WAIT_BASELINE = 262;
   private static final long ASYNC_FORMAT_FALLBACK_SAVE_DELAY_MS = 1_000;
+  private static final long ASYNC_FORMAT_LISTENER_TIMEOUT_MS = 5_000;
 
   /**
    * Initialize the save actions manager for the given project.
@@ -192,23 +193,33 @@ public class FlutterSaveActionsManager implements Disposable {
     final AtomicBoolean done = new AtomicBoolean(false);
 
     // Fallback: if formatting returns no edits (e.g. only OptimizeImports changed the file),
-    // save after a short delay as long as the user hasn't modified the document.
+    // save after a short delay as long as the user hasn't modified the document. Keep the
+    // listener active until the listener timeout expires so slower formatting edits are still
+    // saved when they arrive.
     final ScheduledFuture<?> fallback = AppExecutorUtil.getAppScheduledExecutorService().schedule(
       () -> OpenApiUtils.safeInvokeLater(() -> {
-        if (done.compareAndSet(false, true)) {
-          Disposer.dispose(disposable);
-          if (document.getModificationStamp() == stampAtStart
-              && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
-            saveDocumentWithGuard(document);
-          }
+        if (!done.get()
+            && document.getModificationStamp() == stampAtStart
+            && FileDocumentManager.getInstance().isDocumentUnsaved(document)) {
+          saveDocumentWithGuard(document);
         }
       }),
       getAsyncFormatFallbackSaveDelayMs(),
       TimeUnit.MILLISECONDS
     );
+    final ScheduledFuture<?> listenerTimeout = AppExecutorUtil.getAppScheduledExecutorService().schedule(
+      () -> OpenApiUtils.safeInvokeLater(() -> {
+        if (done.compareAndSet(false, true)) {
+          Disposer.dispose(disposable);
+        }
+      }),
+      getAsyncFormatListenerTimeoutMs(),
+      TimeUnit.MILLISECONDS
+    );
     Disposer.register(disposable, () -> {
       done.set(true);
       fallback.cancel(false);
+      listenerTimeout.cancel(false);
     });
 
     // AsyncDocumentFormattingService applies formatted text inside runUndoTransparentAction.
@@ -286,6 +297,11 @@ public class FlutterSaveActionsManager implements Disposable {
   @VisibleForTesting
   long getAsyncFormatFallbackSaveDelayMs() {
     return ASYNC_FORMAT_FALLBACK_SAVE_DELAY_MS;
+  }
+
+  @VisibleForTesting
+  long getAsyncFormatListenerTimeoutMs() {
+    return ASYNC_FORMAT_LISTENER_TIMEOUT_MS;
   }
 
   @VisibleForTesting
