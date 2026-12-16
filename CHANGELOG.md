@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Formatting and organizing imports on save using IntelliJ Platform processors instead of the legacy Dart Analysis Server. (#9153)
 - Migrating OS version lookup and process termination handlers off scheduled-for-removal platform APIs. (#9206)
 
 ### Removed
