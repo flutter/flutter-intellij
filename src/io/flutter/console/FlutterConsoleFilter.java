@@ -23,6 +23,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.ui.UIUtil;
 import io.flutter.FlutterMessages;
 import io.flutter.FlutterUtils;
+import io.flutter.analytics.Analytics;
 import io.flutter.sdk.FlutterSdk;
 import io.flutter.utils.OpenApiUtils;
 import io.flutter.utils.ProcessAdapter;
@@ -40,9 +41,39 @@ import java.util.regex.Pattern;
  * - linking an action to the term 'flutter doctor'
  * - linking the text "Launching lib/main.dart" or "open ios/Runner.xcworkspace"
  * - some embedded paths, like "MyApp.xzzzz (lib/main.dart:6)"
+ * <p>
+ * Following one of these links reports an action event with {@link #PLACE} as its place and an id for the kind of link: never the
+ * path, or the line of output.
  */
 public class FlutterConsoleFilter implements Filter {
-  private static class OpenExternalFileHyperlink implements HyperlinkInfo {
+  /** The analytics place of the links this filter adds. */
+  static final String PLACE = "FlutterConsole"; //NON-NLS
+
+  /** The analytics id of the "flutter doctor" link: the id of the registered Flutter Doctor action, which does the same. */
+  static final String DOCTOR_ID = "flutter.doctor"; //NON-NLS
+
+  /** The analytics id of a link to a file of the project, which opens in the editor. */
+  static final String OPEN_FILE_ID = "flutter.console.openFile"; //NON-NLS
+
+  /** The analytics id of a link to an Xcode project or workspace: the id of the registered Open in Xcode action. */
+  static final String OPEN_XCODE_ID = "flutter.xcode.open"; //NON-NLS
+
+  /** A link to a file of the project. It opens in the editor, as with the platform's link, and reports that it was followed. */
+  private static final class OpenProjectFileHyperlink extends OpenFileHyperlinkInfo {
+    OpenProjectFileHyperlink(@NotNull Project project, @NotNull VirtualFile file, int line) {
+      super(project, file, line, 0);
+    }
+
+    @Override
+    public void navigate(@NotNull Project project) {
+      Analytics.reportClick(project, OPEN_FILE_ID, PLACE);
+      super.navigate(project);
+    }
+  }
+
+  /** A link to an Xcode project or workspace. It opens outside the IDE, and reports that it was followed. */
+  @VisibleForTesting
+  static class OpenExternalFileHyperlink implements HyperlinkInfo {
     private final @NotNull String myPath;
 
     OpenExternalFileHyperlink(@NotNull VirtualFile file) {
@@ -51,6 +82,13 @@ public class FlutterConsoleFilter implements Filter {
 
     @Override
     public void navigate(@NotNull Project project) {
+      Analytics.reportClick(project, OPEN_XCODE_ID, PLACE);
+      open(project);
+    }
+
+    /** Opens the file with the system's {@code open} command. */
+    @VisibleForTesting
+    void open(@NotNull Project project) {
       try {
         final GeneralCommandLine cmd = new GeneralCommandLine().withExePath("open").withParameters(myPath);
         final ColoredProcessHandler handler = new ColoredProcessHandler(cmd);
@@ -234,7 +272,7 @@ public class FlutterConsoleFilter implements Filter {
       final boolean openAsExternalFile = FlutterUtils.isXcodeFileName(pathPart);
 
       final HyperlinkInfo hyperlinkInfo =
-        openAsExternalFile ? new OpenExternalFileHyperlink(file) : new OpenFileHyperlinkInfo(module.getProject(), file, lineNumber, 0);
+        openAsExternalFile ? new OpenExternalFileHyperlink(file) : new OpenProjectFileHyperlink(module.getProject(), file, lineNumber);
       return new Result(lineStart, lineStart + highlightLength, hyperlinkInfo);
     }
 
@@ -266,7 +304,7 @@ public class FlutterConsoleFilter implements Filter {
   private static class FlutterDoctorHyperlinkInfo implements HyperlinkInfo {
     @Override
     public void navigate(final @NotNull Project project) {
-      // TODO(skybrian) analytics for clicking the link? (We do log the command.)
+      Analytics.reportClick(project, DOCTOR_ID, PLACE);
       final FlutterSdk sdk = FlutterSdk.getFlutterSdk(project);
       if (sdk == null) {
         Messages.showErrorDialog(project, "Flutter SDK not found", "Error");
