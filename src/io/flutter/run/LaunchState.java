@@ -43,7 +43,6 @@ import com.jetbrains.lang.dart.util.DartUrlResolver;
 import io.flutter.FlutterConstants;
 import io.flutter.FlutterUtils;
 import io.flutter.actions.ReloadFlutterApp;
-import io.flutter.dart.DartPluginVersion;
 import io.flutter.actions.RestartFlutterApp;
 import io.flutter.dart.DartPlugin;
 import io.flutter.logging.PluginLogger;
@@ -161,7 +160,7 @@ public class LaunchState extends CommandLineState {
     if (env.getRunProfile() instanceof SdkRunConfig config) {
       final Class dartExecutionHelper = classForName("com.jetbrains.lang.dart.ide.runner.DartExecutionHelper");
       if (dartExecutionHelper != null) {
-        final String message = getAnalysisIssuesMessage(env.getRunProfile().getName(), DartPlugin.getDartPluginVersion());
+        final String message = getAnalysisIssuesMessage(env.getRunProfile().getName());
         final SdkFields sdkFields = config.getFields();
         final MainFile mainFile = MainFile.verify(sdkFields.getFilePath(), env.getProject()).get();
 
@@ -188,11 +187,9 @@ public class LaunchState extends CommandLineState {
   }
 
   @VisibleForTesting
-  static @NotNull String getAnalysisIssuesMessage(@NotNull String runProfileName, @NotNull DartPluginVersion dartPluginVersion) {
-    final String prefix = dartPluginVersion.usesNotificationActionForAnalysisIssues()
-                          ? "Analysis issues"
-                          : "<a href='open.dart.analysis'>Analysis issues</a>";
-    return prefix + " may affect the execution of '" + runProfileName + "'.";
+  static @NotNull String getAnalysisIssuesMessage(@NotNull String runProfileName) {
+    // The Dart plugin (508.1.0+) adds its own "Open Dart Analysis" action to this notification.
+    return "Analysis issues may affect the execution of '" + runProfileName + "'.";
   }
 
   private @Nullable RunContentDescriptor getRunContentDescriptor(
