@@ -12,7 +12,11 @@ import com.intellij.lang.ASTNode;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ProjectRootManager;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -22,10 +26,16 @@ import com.intellij.openapi.vfs.VirtualFileVisitor;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
+import com.intellij.psi.ResolveState;
 import com.intellij.psi.impl.source.tree.AstBufferUtil;
+import com.intellij.psi.util.CachedValue;
+import com.intellij.psi.util.CachedValueProvider;
+import com.intellij.psi.util.CachedValuesManager;
+import com.intellij.psi.util.PsiModificationTracker;
 import com.jetbrains.lang.dart.DartTokenTypes;
 import com.jetbrains.lang.dart.psi.*;
 import com.jetbrains.lang.dart.psi.impl.DartCallExpressionImpl;
+import com.jetbrains.lang.dart.resolve.DartResolveProcessor;
 import com.jetbrains.lang.dart.util.DartPsiImplUtil;
 import com.jetbrains.lang.dart.util.DartResolveUtil;
 import io.flutter.FlutterBundle;
@@ -40,6 +50,7 @@ import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static io.flutter.dart.DartPsiUtil.*;
 
@@ -51,6 +62,8 @@ public class FlutterIconLineMarkerProvider extends LineMarkerProviderDescriptor 
   public static final Map<String, Set<String>> KnownPaths = new HashMap<>();
   private static final Map<String, String> BuiltInPaths = new HashMap<>();
   private static final @NotNull Logger LOG = PluginLogger.createLogger(FlutterIconLineMarkerProvider.class);
+  private static final Key<CachedValue<Map<String, List<VirtualFile>>>> RESOLVED_LIBRARIES_CACHE_KEY =
+    Key.create("flutter.icon.resolved.libraries");
   private static final String MaterialRelativeAssetPath = "/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf";
   private static final String MaterialRelativeIconsPath = "/packages/flutter/lib/src/material/icons.dart";
   private static final String CupertinoRelativeAssetPath = "/assets/CupertinoIcons.ttf";
@@ -105,47 +118,11 @@ public class FlutterIconLineMarkerProvider extends LineMarkerProviderDescriptor 
     if (refExpr == null) return null;
     PsiElement parent = refExpr.getParent();
     if (parent == null) return null;
-    String knownPath = null;
-
-    assert ApplicationManager.getApplication() != null;
-    if (!ApplicationManager.getApplication().isUnitTestMode()) {
-      // Resolve the class reference and check that it is one of the known, cached classes.
-      final PsiElement symbol = "IconData".equals(name) ? refExpr : refExpr.getFirstChild();
-      if (!(symbol instanceof DartReference)) return null;
-      final PsiElement result = ((DartReference)symbol).resolve();
-      if (result == null) return null;
-      assert result.getContainingFile() != null;
-      final List<VirtualFile> library = DartResolveUtil.findLibrary(result.getContainingFile());
-      for (VirtualFile file : library) {
-        assert file != null;
-        final VirtualFile dir = file.getParent();
-        assert dir != null;
-        if (dir.isInLocalFileSystem()) {
-          final String path = dir.getPath();
-          String trimmedPath = path;
-          if (!path.endsWith("lib")) {
-            final int index = path.indexOf("lib");
-            if (index >= 0) {
-              trimmedPath = path.substring(0, index + 3);
-            }
-          }
-          final Set<String> knownPaths = KnownPaths.get(name);
-          assert knownPaths != null; // Due to guard clause above.
-          if (knownPaths.contains(path) || knownPaths.contains(trimmedPath)) {
-            knownPath = file.getPath();
-            break;
-          }
-          for (String aPath : knownPaths) {
-            assert aPath != null;
-            if (path.endsWith(aPath) || aPath.contains(path) || trimmedPath.endsWith(aPath) || aPath.contains(trimmedPath)) {
-              knownPath = file.getPath();
-              break;
-            }
-          }
-        }
-      }
-      if (knownPath == null) return null;
-    }
+    // Resolve the class reference via local PSI/index lookup and check that it is one of the known classes.
+    final PsiElement symbol = "IconData".equals(name) ? refExpr : refExpr.getFirstChild();
+    if (!(symbol instanceof DartReference) || !name.equals(symbol.getText())) return null;
+    final VirtualFile knownFile = resolveKnownFile(element, name);
+    if (knownFile == null) return null;
 
     final ASTNode parentNode = parent.getNode();
     assert parentNode != null;
@@ -211,10 +188,9 @@ public class FlutterIconLineMarkerProvider extends LineMarkerProviderDescriptor 
           if (iconElement == null) return null; // TODO check for instance creation with codepoint
           final String iconName = iconElement.getText();
           assert iconName != null;
-          assert knownPath != null;
-          final IconInfo iconDef = findDefinition(name, iconName, element.getProject(), knownPath);
+          final IconInfo iconDef = findDefinition(iconName, element.getProject(), knownFile);
           if (iconDef == null) return null;
-          icon = findIconFromDef(name, iconDef, knownPath);
+          icon = findIconFromDef(iconDef, knownFile);
         }
         if (icon != null) {
           return createLineMarker(element, icon);
@@ -272,8 +248,9 @@ public class FlutterIconLineMarkerProvider extends LineMarkerProviderDescriptor 
       final ASTNode lastChild = firstChild.getLastChildNode();
       if (lastChild == null) return null;
       final String iconName = lastChild.getFirstChildNode().getText();
-      final FlutterIconLineMarkerProvider.IconInfo iconDef =
-        findDefinition("", iconName, project, parent.getContainingFile().getVirtualFile().getPath());
+      final VirtualFile containingVirtualFile = parent.getContainingFile().getVirtualFile();
+      if (containingVirtualFile == null) return null;
+      final FlutterIconLineMarkerProvider.IconInfo iconDef = findDefinition(iconName, project, containingVirtualFile);
       if (iconDef == null) return null;
       family = iconDef.familyName;
       if (family == null) return null;
@@ -308,9 +285,140 @@ public class FlutterIconLineMarkerProvider extends LineMarkerProviderDescriptor 
   }
 
   @Nullable
+  private static VirtualFile resolveKnownFile(@NotNull PsiElement element, @NotNull String name) {
+    final PsiFile psiFile = element.getContainingFile();
+    if (psiFile == null) return null;
+
+    final List<VirtualFile> resolvedFiles = resolveTopLevelLibraryFiles(psiFile, name);
+    return findMatchingKnownFile(resolvedFiles, name);
+  }
+
+  @NotNull
+  private static List<VirtualFile> resolveTopLevelLibraryFiles(@NotNull PsiFile psiFile, @NotNull String name) {
+    final Project project = psiFile.getProject();
+    if (DumbService.isDumb(project)) {
+      return Collections.emptyList();
+    }
+
+    final Map<String, List<VirtualFile>> cache = CachedValuesManager.getCachedValue(psiFile, RESOLVED_LIBRARIES_CACHE_KEY, () ->
+      CachedValueProvider.Result.create(
+        new ConcurrentHashMap<>(),
+        PsiModificationTracker.MODIFICATION_COUNT,
+        ProjectRootManager.getInstance(project),
+        DumbService.getInstance(project).getModificationTracker()
+      )
+    );
+
+    return cache.computeIfAbsent(name, className -> {
+      final List<DartComponentName> componentNames = resolveTopLevelDeclarations(psiFile, project, className);
+      if (componentNames.isEmpty()) {
+        return Collections.emptyList();
+      }
+
+      final PsiFile targetFile = componentNames.get(0).getContainingFile();
+      if (targetFile == null) {
+        return Collections.emptyList();
+      }
+
+      final LinkedHashSet<VirtualFile> result = new LinkedHashSet<>();
+      final VirtualFile declaringFile = DartResolveUtil.getRealVirtualFile(targetFile);
+      if (declaringFile != null) {
+        result.add(declaringFile);
+      }
+      result.addAll(DartResolveUtil.findLibrary(targetFile));
+      return List.copyOf(result);
+    });
+  }
+
+  @NotNull
+  private static List<DartComponentName> resolveTopLevelDeclarations(@NotNull PsiFile psiFile,
+                                                                     @NotNull Project project,
+                                                                     @NotNull String className) {
+    final List<DartComponentName> componentNames = new ArrayList<>();
+    final DartResolveProcessor processor = new DartResolveProcessor(componentNames, className);
+    psiFile.processDeclarations(processor, ResolveState.initial(), null, psiFile);
+    if (!componentNames.isEmpty()) {
+      return componentNames;
+    }
+
+    final List<VirtualFile> contextLibraries = DartResolveUtil.findLibrary(psiFile);
+    if (contextLibraries.isEmpty()) {
+      return componentNames;
+    }
+
+    final VirtualFile psiVirtualFile = DartResolveUtil.getRealVirtualFile(psiFile);
+    final PsiManager psiManager = PsiManager.getInstance(project);
+    for (VirtualFile libraryFile : contextLibraries) {
+      ProgressManager.checkCanceled();
+      if (libraryFile != null && !libraryFile.equals(psiVirtualFile)) {
+        final PsiFile libraryPsiFile = psiManager.findFile(libraryFile);
+        if (libraryPsiFile != null) {
+          libraryPsiFile.processDeclarations(processor, ResolveState.initial(), null, libraryPsiFile);
+          if (!componentNames.isEmpty()) {
+            return componentNames;
+          }
+        }
+      }
+    }
+
+    DartResolveUtil.processTopLevelDeclarations(psiFile, processor, contextLibraries, className);
+    return componentNames;
+  }
+
+  @Nullable
+  private static VirtualFile findMatchingKnownFile(@NotNull List<VirtualFile> libraryFiles, @NotNull String name) {
+    final Set<String> knownPaths = KnownPaths.get(name);
+    if (knownPaths == null) return null;
+
+    for (VirtualFile file : libraryFiles) {
+      ProgressManager.checkCanceled();
+      if (file == null || !file.isValid()) continue;
+      final VirtualFile dir = file.getParent();
+      if (dir == null) continue;
+
+      final String filePath = file.getPath();
+      final String dirPath = dir.getPath();
+      final String trimmedPath = trimToLibDirectory(dirPath);
+      if (knownPaths.contains(filePath) || knownPaths.contains(dirPath) || knownPaths.contains(trimmedPath)) {
+        return file;
+      }
+      for (String knownPath : knownPaths) {
+        ProgressManager.checkCanceled();
+        if (knownPath != null && matchesKnownPath(dirPath, trimmedPath, knownPath)) {
+          return file;
+        }
+      }
+    }
+    return null;
+  }
+
+  @NotNull
+  private static String trimToLibDirectory(@NotNull String dirPath) {
+    if (dirPath.endsWith("/lib")) {
+      return dirPath;
+    }
+    final int index = dirPath.lastIndexOf("/lib/");
+    return index >= 0 ? dirPath.substring(0, index + 4) : dirPath;
+  }
+
+  private static boolean matchesKnownPath(@NotNull String dirPath,
+                                          @NotNull String trimmedPath,
+                                          @NotNull String knownPath) {
+    final String suffix = knownPath.startsWith("/") ? knownPath : "/" + knownPath;
+    if (dirPath.endsWith(suffix) || trimmedPath.endsWith(suffix)) {
+      return true;
+    }
+    return trimmedPath.endsWith("/lib") && knownPath.startsWith(trimmedPath + "/");
+  }
+
+  @Nullable
   private IconInfo findDefinition(@NotNull String className, @NotNull String iconName, @NotNull Project project, @NotNull String path) {
     final VirtualFile virtualFile = LocalFileSystem.getInstance().findFileByPath(path);
-    if (virtualFile == null) return null;
+    return virtualFile == null ? null : findDefinition(iconName, project, virtualFile);
+  }
+
+  @Nullable
+  private IconInfo findDefinition(@NotNull String iconName, @NotNull Project project, @NotNull VirtualFile virtualFile) {
     final PsiFile psiFile = PsiManager.getInstance(project).findFile(virtualFile);
     if (psiFile == null) {
       return null;
@@ -321,9 +429,7 @@ public class FlutterIconLineMarkerProvider extends LineMarkerProviderDescriptor 
   }
 
   @Nullable
-  private Icon findIconFromDef(@NotNull String iconClassName, @NotNull IconInfo iconDef, @NotNull String path) {
-    final VirtualFile virtualFile = LocalFileSystem.getInstance().findFileByPath(path);
-    if (virtualFile == null) return null;
+  private Icon findIconFromDef(@NotNull IconInfo iconDef, @NotNull VirtualFile virtualFile) {
     VirtualFile parent = virtualFile;
     while (parent != null && !parent.getName().equals("lib")) {
       parent = parent.getParent();
