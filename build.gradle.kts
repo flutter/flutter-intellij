@@ -120,9 +120,23 @@ jvmVersion = when (javaVersion) {
   }
 }
 
+// The plugin runs on the Kotlin standard library bundled with the IDE, so compile against the
+// stdlib API of the oldest supported IDE (sinceBuild). Kotlin 2.5 no longer accepts API 2.1, and
+// with API 2.5 it emits calls to kotlin.coroutines.jvm.internal.TailCallAsyncStackTraceEntryKt,
+// which 2025.3 lacks (https://github.com/flutter/flutter-intellij/issues/9305).
+// Bundled versions: https://plugins.jetbrains.com/docs/intellij/using-kotlin.html
+val kotlinApiVersionForSinceBuild = mapOf(
+  "253" to KotlinVersion.KOTLIN_2_2, // 2025.3 bundles 2.2.20
+  "261" to KotlinVersion.KOTLIN_2_3, // 2026.1 bundles 2.3.x
+)
+// Key on the branch so a full build number (for example 253.28294) also matches.
+val sinceBranch = sinceBuildInput.substringBefore('.')
+val kotlinApiVersion = kotlinApiVersionForSinceBuild[sinceBranch]
+  ?: error("No Kotlin API version for sinceBuild=$sinceBuildInput (branch $sinceBranch). Add the stdlib version bundled with that IDE to kotlinApiVersionForSinceBuild.")
+
 kotlin {
   compilerOptions {
-    apiVersion.set(KotlinVersion.KOTLIN_2_1)
+    apiVersion.set(kotlinApiVersion)
     jvmTarget = jvmVersion
   }
   // This is how you specify the specific JVM requirements, this may be a requirement for the Starter test framework
