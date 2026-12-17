@@ -19,6 +19,7 @@ on:
       - 'CONTRIBUTING.md'
       - 'README.md'
       - 'CODE_OF_CONDUCT.md'
+      - '.github/scripts/README.md'
       - 'tool/check_urls.dart'
       - '.github/workflows/check_urls.yaml'
 

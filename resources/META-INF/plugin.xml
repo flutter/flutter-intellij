@@ -274,6 +274,12 @@
     <extensionPoint name="colorPickerProvider" interface="io.flutter.editor.ColorPickerProvider" dynamic="true"/>
   </extensionPoints>
 
+  <projectListeners>
+    <!-- Reports uses of the Flutter live templates (analytics). -->
+    <listener class="io.flutter.template.FlutterLiveTemplateListener"
+              topic="com.intellij.codeInsight.template.TemplateManagerListener"/>
+  </projectListeners>
+
   <extensions defaultExtensionNs="io.flutter">
     <gradleSyncProvider implementation="io.flutter.android.IntellijGradleSyncProvider" order="last"/>
     <colorPickerProvider implementation="io.flutter.editor.IntellijColorPickerProvider" order="last"/>

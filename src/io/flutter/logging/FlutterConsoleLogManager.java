@@ -29,6 +29,7 @@ import com.intellij.openapi.wm.ex.ToolWindowManagerEx;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.util.concurrency.QueueProcessor;
 import io.flutter.FlutterUtils;
+import io.flutter.analytics.Analytics;
 import io.flutter.devtools.DevToolsUtils;
 import io.flutter.jxbrowser.JxBrowserManager;
 import io.flutter.run.daemon.FlutterApp;
@@ -50,6 +51,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Handle displaying dart:developer log messages and Flutter.Error messages in the Run and Debug
@@ -60,6 +62,10 @@ public class FlutterConsoleLogManager {
 
   private static final String consolePreferencesSetKey = "io.flutter.console.preferencesSet";
   private static final String DEEP_LINK_GROUP_ID = "deeplink";
+
+  /** The analytics place and id of a click on the "Inspect Widget" action of a Flutter error's notification. */
+  static final String DEEP_LINK_NOTIFICATION_PLACE = "FlutterErrorNotification"; //NON-NLS
+  static final String INSPECT_WIDGET_ID = "flutter.inspector.inspectWidget"; //NON-NLS
 
   private static final ConsoleViewContentType TITLE_CONTENT_TYPE =
     new ConsoleViewContentType("title", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES.toTextAttributes());
@@ -367,6 +373,24 @@ public class FlutterConsoleLogManager {
   }
 
   private void showDeepLinkNotification(DiagnosticsNode property, @NotNull String errorSummary) {
+    final Notification notification =
+      createDeepLinkNotification(app.getProject(), errorSummary, clicked -> inspectWidget(property, clicked));
+    Notifications.Bus.notify(notification, app.getProject());
+    try (var executor = Executors.newSingleThreadScheduledExecutor()) {
+      executor.schedule(notification::expire, 25, TimeUnit.SECONDS);
+    }
+  }
+
+  /**
+   * The notification shown for a Flutter error that links to a widget. A click on its "Inspect Widget" action reports an action event
+   * with the notification as its place: never the error's text.
+   *
+   * @param inspectWidget shows the widget in the inspector; it's passed the notification.
+   */
+  @VisibleForTesting
+  static @NotNull Notification createDeepLinkNotification(@NotNull Project project,
+                                                          @NotNull String errorSummary,
+                                                          @NotNull Consumer<Notification> inspectWidget) {
     NotificationGroup group = NotificationGroupManager.getInstance().getNotificationGroup(DEEP_LINK_GROUP_ID);
     assert group != null;
     Notification notification = group.createNotification(errorSummary, NotificationType.INFORMATION);
@@ -374,34 +398,36 @@ public class FlutterConsoleLogManager {
     notification.addAction(new AnAction("Inspect Widget") {
       @Override
       public void actionPerformed(@NotNull AnActionEvent event) {
-        // Show inspector window if it's not already visible.
-        final ToolWindowManager toolWindowManager = ToolWindowManager.getInstance(app.getProject());
-        if (!(toolWindowManager instanceof ToolWindowManagerEx)) {
-          return;
-        }
-
-        final ToolWindow toolWindow = toolWindowManager.getToolWindow(InspectorView.TOOL_WINDOW_ID);
-        if (toolWindow != null && !toolWindow.isVisible()) {
-          toolWindow.show();
-        }
-
-        final String widgetId = DevToolsUtils.findWidgetId(property.getValue());
-
-        Project project = app.getProject();
-        if (!project.isDisposed()) {
-          final EmbeddedBrowser browser = FlutterUtils.embeddedBrowser(project);
-          if (browser != null && widgetId != null) {
-            browser.updatePanelToWidget(widgetId);
-          }
-        }
-
-        notification.expire();
+        Analytics.reportClick(project, INSPECT_WIDGET_ID, DEEP_LINK_NOTIFICATION_PLACE);
+        inspectWidget.accept(notification);
       }
     });
-    Notifications.Bus.notify(notification, app.getProject());
-    try (var executor = Executors.newSingleThreadScheduledExecutor()) {
-      executor.schedule(notification::expire, 25, TimeUnit.SECONDS);
+    return notification;
+  }
+
+  private void inspectWidget(DiagnosticsNode property, @NotNull Notification notification) {
+    // Show inspector window if it's not already visible.
+    final ToolWindowManager toolWindowManager = ToolWindowManager.getInstance(app.getProject());
+    if (!(toolWindowManager instanceof ToolWindowManagerEx)) {
+      return;
     }
+
+    final ToolWindow toolWindow = toolWindowManager.getToolWindow(InspectorView.TOOL_WINDOW_ID);
+    if (toolWindow != null && !toolWindow.isVisible()) {
+      toolWindow.show();
+    }
+
+    final String widgetId = DevToolsUtils.findWidgetId(property.getValue());
+
+    Project project = app.getProject();
+    if (!project.isDisposed()) {
+      final EmbeddedBrowser browser = FlutterUtils.embeddedBrowser(project);
+      if (browser != null && widgetId != null) {
+        browser.updatePanelToWidget(widgetId);
+      }
+    }
+
+    notification.expire();
   }
 
   private String getChildIndent(String indent, DiagnosticsNode property) {

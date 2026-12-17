@@ -167,6 +167,11 @@ public class Instance extends Obj {
     return new ContextRef(obj);
   }
 
+  /** The receiver captured by a method tear-off, if present. */
+  public InstanceRef getClosureReceiver() {
+    return optionalInstanceRef("closureReceiver");
+  }
+
   /**
    * The function associated with a Closure instance.
    *

@@ -36,6 +36,7 @@ const checkedPaths = [
   'CONTRIBUTING.md',
   'README.md',
   'CODE_OF_CONDUCT.md',
+  '.github/scripts/README.md',
 ];
 
 /// Hosts that are never checked.

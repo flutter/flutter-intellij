@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Formatting and organizing imports on save using IntelliJ Platform processors instead of the legacy Dart Analysis Server. (#9153)
 - Migrating OS version lookup and process termination handlers off scheduled-for-removal platform APIs. (#9206)
 
 ### Removed
@@ -11,6 +12,7 @@
 - Build progress indicator never finishing when `flutter build` can't be started from the Build menu. (#9284)
 - A closed project being kept in memory for up to 20 seconds while waiting for the Dart Tooling Daemon to start. (#9289)
 - Flutter settings page updating its SDK list and running `flutter --version` after it's closed. (#9287)
+- Dead "Analysis issues" link in the pre-run analysis notification; the Dart plugin's "Open Dart Analysis" action is used instead (requires Dart plugin 508.1.0 or newer). (#9309)
 
 ## 99.0.0
 

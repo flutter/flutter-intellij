@@ -67,6 +67,12 @@ public class InstanceRef extends ObjRef {
     return new ContextRef(obj);
   }
 
+  /** The receiver captured by a method tear-off, if present. */
+  public InstanceRef getClosureReceiver() {
+    JsonObject receiver = json.getAsJsonObject("closureReceiver");
+    return receiver == null ? null : new InstanceRef(receiver);
+  }
+
   /**
    * The function associated with a Closure instance.
    *

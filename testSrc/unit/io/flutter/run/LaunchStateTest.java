@@ -7,6 +7,7 @@ package io.flutter.run;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
 public class LaunchStateTest {
@@ -16,6 +17,14 @@ public class LaunchStateTest {
     assertNotNull(
       "setDisplayName not found on RunContentDescriptor — JetBrains may have removed or renamed it",
       LaunchState.getDisplaySetter()
+    );
+  }
+
+  @Test
+  public void analysisIssuesMessageHasNoInlineLink() {
+    assertEquals(
+      "Analysis issues may affect the execution of 'main.dart'.",
+      LaunchState.getAnalysisIssuesMessage("main.dart")
     );
   }
 }

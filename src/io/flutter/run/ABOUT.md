@@ -14,7 +14,7 @@ Configures, launches, and manages Flutter application execution processes (Run, 
 - [`FlutterLaunchMode`](FlutterLaunchMode.java)
 - [`FlutterPopFrameAction`](FlutterPopFrameAction.java)
 - [`FlutterPositionMapper`](FlutterPositionMapper.java)
-- [`FlutterReloadManager`](FlutterReloadManager.java)
+- [`FlutterReloadManager`](FlutterReloadManager.java): reload on save. A click on "View Issues" in its "Reload not performed" notification reports `flutter.analysis.viewIssues` with `place=FlutterReloadAnalysisNotification` (see [`analytics`](../analytics/ABOUT.md)); `addViewIssuesAction` adds the action, and is `@VisibleForTesting`.
 - [`FlutterRunConfigurationProducer`](FlutterRunConfigurationProducer.java)
 - [`FlutterRunConfigurationType`](FlutterRunConfigurationType.java)
 - [`FlutterRunner`](FlutterRunner.java): the `LaunchState.Runner<SdkRunConfig>` program runner; runs only when a Flutter SDK is configured.
