@@ -1,0 +1,47 @@
+name: No Response (PRs)
+
+# Closes pull requests labeled "waiting for customer response" after 14 days
+# with no activity. Issues are handled by no-response.yaml; lee-dohm/no-response
+# only searches issues.
+on:
+  schedule:
+    # Ten minutes after midnight, every day (after the issue job).
+    - cron: '15 0 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  closeStalePRs:
+    name: Close PRs waiting for a response
+    # Skip on forks.
+    if: github.repository == 'flutter/flutter-intellij'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write # comment on and close the pull requests
+      issues: write # labels and comments on pull requests go through the issues API
+      actions: write # actions/stale keeps its progress between runs in the Actions cache
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          # Pull requests only.
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          only-pr-labels: 'waiting for customer response'
+          # Treat the label itself as "stale" and never add it automatically, so a
+          # labeled PR is closed after 14 days with no activity.
+          stale-pr-label: 'waiting for customer response'
+          days-before-pr-stale: -1
+          days-before-pr-close: 14
+          # Any activity (a push or comment from anyone) removes the label and
+          # takes the PR off the auto-close track. Re-add it if still waiting.
+          remove-pr-stale-when-updated: true
+          exempt-draft-pr: true
+          close-pr-message: >
+            Without additional information we're not able to move this PR forward,
+            so it will be closed at this time. Feel free to reopen it once you've
+            addressed the feedback above. Thanks for your contribution!
