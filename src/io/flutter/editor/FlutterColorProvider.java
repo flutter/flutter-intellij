@@ -5,29 +5,74 @@
  */
 package io.flutter.editor;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.openapi.command.CommandProcessor;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.ElementColorProvider;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.impl.PsiFileFactoryImpl;
 import com.intellij.psi.impl.source.tree.AstBufferUtil;
 import com.jetbrains.lang.dart.DartLanguage;
 import com.jetbrains.lang.dart.DartTokenTypes;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.psi.*;
 import io.flutter.FlutterBundle;
+import io.flutter.analytics.Analytics;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.*;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import static io.flutter.dart.DartPsiUtil.getNewExprFromType;
 import static io.flutter.dart.DartPsiUtil.topmostReferenceExpression;
 
+/**
+ * Shows the colors of Flutter color expressions in the gutter, and writes a color picked there back to the source.
+ * <p>
+ * A color changed from the gutter reports an action event with {@link #PLACE} as its place and {@link #CHANGE_ID} as its id: never
+ * the color, or the code.
+ */
 public class FlutterColorProvider implements ElementColorProvider {
+  /** The analytics place of a color change made with the gutter's color picker. */
+  static final String PLACE = "FlutterColorGutter"; //NON-NLS
+
+  /** The analytics id of a color change made with the gutter's color picker. */
+  static final String CHANGE_ID = "flutter.color.change"; //NON-NLS
+
+  /**
+   * The longest gap, in milliseconds, between two changes of one run when they can't be told to come from the same picker popup.
+   * <p>
+   * The platform's picker calls {@link #setColorTo} for every color it passes through while the user drags, so a run of changes to
+   * the same color expression is reported once: changes from the same popup, and otherwise (the picker's dialog, or a platform that
+   * no longer says which popup a change is from) changes with no longer gap than this between them.
+   */
+  static final long MAX_RUN_GAP_MILLIS = 5_000;
+
+  private final @NotNull LongSupplier myMillisClock;
+
+  // The last change: its color expression, the picker popup it came from if known, and when. It is the run of changes that the next
+  // change may continue. Only used on the EDT, where the platform calls setColorTo.
+  private @Nullable WeakReference<PsiElement> myLastChanged;
+  private @Nullable WeakReference<Object> myLastPopup;
+  private long myLastChangeMillis;
+
+  public FlutterColorProvider() {
+    this(() -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime()));
+  }
+
+  /** @param millisClock the time in milliseconds, from any fixed origin; it never goes back. */
+  @VisibleForTesting
+  FlutterColorProvider(@NotNull LongSupplier millisClock) {
+    myMillisClock = millisClock;
+  }
 
   @Nullable
   @Override
@@ -222,6 +267,7 @@ public class FlutterColorProvider implements ElementColorProvider {
     // Unfortunately, there is no way to prevent the color picker from showing (if clicked) for those expressions.
     if (!Objects.equals(element.getText(), "Color")) return;
     final Document document = PsiDocumentManager.getInstance(element.getProject()).getDocument(element.getContainingFile());
+    final CharSequence textBefore = document == null ? null : document.getImmutableCharSequence();
     final Runnable command = () -> {
       final PsiElement refExpr = topmostReferenceExpression(element);
       if (refExpr == null) return;
@@ -241,6 +287,48 @@ public class FlutterColorProvider implements ElementColorProvider {
     };
     CommandProcessor.getInstance()
       .executeCommand(element.getProject(), command, FlutterBundle.message("change.color.command.text"), null, document);
+    // Only a pick that changed the source counts: not one on an expression this doesn't rewrite, or one that leaves its text as it was.
+    if (document != null && !StringUtil.equals(textBefore, document.getImmutableCharSequence())) {
+      reportChange(element);
+    }
+  }
+
+  /**
+   * Reports that a color was changed from the gutter, unless this change continues a run of changes to the same color expression
+   * (see {@link #MAX_RUN_GAP_MILLIS}), which was reported when it started.
+   */
+  private void reportChange(@NotNull PsiElement element) {
+    // Fail-safe: this runs while the picker changes the source, and analytics should never fail that.
+    try {
+      // The platform's popup picker makes each change in a command, and gives all the commands of one popup the same group id. Its
+      // dialog makes its one change outside a command, so there is no id then.
+      if (startsRun(element, CommandProcessor.getInstance().getCurrentCommandGroupId())) {
+        Analytics.report(AnalyticsData.forAction(CHANGE_ID, PLACE, element.getProject()));
+      }
+    }
+    catch (Throwable t) {
+      // Ignored.
+    }
+  }
+
+  /**
+   * Records a change to {@code element} now, and says whether it starts a run of changes rather than continuing the last one.
+   *
+   * @param popup what identifies the picker popup that the change comes from, or null if that isn't known
+   */
+  private boolean startsRun(@NotNull PsiElement element, @Nullable Object popup) {
+    final long now = myMillisClock.getAsLong();
+    final boolean sameColor = myLastChanged != null && myLastChanged.get() == element;
+    final boolean samePopup = popup != null && myLastPopup != null && myLastPopup.get() == popup;
+    final boolean continues = sameColor && (samePopup || now - myLastChangeMillis <= MAX_RUN_GAP_MILLIS);
+    if (!sameColor) {
+      myLastChanged = new WeakReference<>(element);
+    }
+    if (!samePopup) {
+      myLastPopup = popup == null ? null : new WeakReference<>(popup);
+    }
+    myLastChangeMillis = now;
+    return !continues;
   }
 
   private void replaceColor(@NotNull PsiElement parent, @NotNull PsiElement refExpr, Color color) {
