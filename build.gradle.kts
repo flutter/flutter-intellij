@@ -17,10 +17,13 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
+import javax.inject.Inject
 
 // Specify UTF-8 for all compilations so we avoid Windows-1252.
 allprojects {
@@ -590,4 +593,46 @@ tasks.named<Zip>("buildPlugin") {
       "Flutter.zip"
     }
   })
+}
+
+// Android Studio's bundled LLDB ships a Python with an old setuptools that vulnerability scanners flag
+// (CVE-2024-6345, CVE-2025-47273). Nothing in this build uses it, so remove it from the IDEs extracted into
+// the IDE cache (see intellijPlatformIdesCacheEnabled in gradle.properties).
+abstract class StripBundledSetuptoolsTask : DefaultTask() {
+  @get:Internal
+  abstract val idesDirectory: DirectoryProperty
+
+  @get:Inject
+  abstract val fileSystemOperations: FileSystemOperations
+
+  @TaskAction
+  fun action() {
+    val ides = idesDirectory.asFile.orNull?.listFiles { file -> file.isDirectory } ?: return
+    for (ide in ides) {
+      val pythonDirs = ide.resolve("plugins/android-ndk/resources/lldb/lib")
+        .listFiles { file -> file.isDirectory && file.name.startsWith("python") } ?: continue
+      for (python in pythonDirs) {
+        val sitePackages = python.resolve("site-packages")
+        val targets = listOf("setuptools", "pkg_resources", "_distutils_hack", "distutils-precedence.pth")
+          .map { sitePackages.resolve(it) } +
+          sitePackages.listFiles { file -> file.name.startsWith("setuptools-") }.orEmpty() +
+          python.resolve("ensurepip/_bundled").listFiles { file -> file.name.startsWith("setuptools-") }.orEmpty()
+        val existing = targets.filter { it.exists() }
+        if (existing.isNotEmpty()) {
+          fileSystemOperations.delete { delete(existing) }
+          logger.lifecycle("Removed bundled setuptools from ${ide.name}")
+        }
+      }
+    }
+  }
+}
+
+val stripBundledSetuptools = tasks.register<StripBundledSetuptoolsTask>("stripBundledSetuptools") {
+  description = "Removes the setuptools bundled with Android Studio's LLDB from cached IDEs."
+  idesDirectory.set(intellijPlatform.caching.ides.path)
+}
+
+// Run it before the IntelliJ Platform tasks, which track the IDE directory as an input.
+tasks.named("initializeIntellijPlatformPlugin") {
+  dependsOn(stripBundledSetuptools)
 }
