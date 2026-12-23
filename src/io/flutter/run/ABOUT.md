@@ -12,7 +12,7 @@ Configures, launches, and manages Flutter application execution processes (Run, 
 - [`FlutterDebugSessionUtils`](FlutterDebugSessionUtils.java)
 - [`FlutterDevice`](FlutterDevice.java)
 - [`FlutterLaunchMode`](FlutterLaunchMode.java)
-- [`FlutterPopFrameAction`](FlutterPopFrameAction.java)
+- [`FlutterPopFrameAction`](FlutterPopFrameAction.java): the debugger's "Drop Frame (Flutter)" button, on the debug toolbar of app and test sessions. A click that asked the debugger to drop a frame reports an action event with the explicit id `flutter.debugger.dropFrame` (`FlutterPopFrameAction.ID`): debug sessions create their own instances, which aren't registered with the `ActionManager`. It is reported through the fail-safe wrapper in [`analytics`](../analytics/ABOUT.md), and never carries the frame. The event counts requests, not successful drops, and its `place` is the debugger toolbar's (`DebuggerToolbar`; read from the 2026.1 platform, not tried).
 - [`FlutterPositionMapper`](FlutterPositionMapper.java)
 - [`FlutterReloadManager`](FlutterReloadManager.java): reload on save. A click on "View Issues" in its "Reload not performed" notification reports `flutter.analysis.viewIssues` with `place=FlutterReloadAnalysisNotification` (see [`analytics`](../analytics/ABOUT.md)); `addViewIssuesAction` adds the action, and is `@VisibleForTesting`.
 - [`FlutterRunConfigurationProducer`](FlutterRunConfigurationProducer.java)
