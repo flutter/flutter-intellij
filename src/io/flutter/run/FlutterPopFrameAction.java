@@ -12,12 +12,17 @@ import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.frame.XStackFrame;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import io.flutter.FlutterBundle;
+import io.flutter.analytics.Analytics;
 import io.flutter.vmService.frame.DartVmServiceStackFrame;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class FlutterPopFrameAction extends AnAction implements DumbAware {
+  /** The analytics id. Debug sessions create their own instances, which aren't registered with the ActionManager. */
+  public static final String ID = "flutter.debugger.dropFrame"; //NON-NLS
+
   public FlutterPopFrameAction() {
     final Presentation presentation = getTemplatePresentation();
     presentation.setText(FlutterBundle.message("flutter.pop.frame.action.text"));
@@ -29,6 +34,8 @@ public class FlutterPopFrameAction extends AnAction implements DumbAware {
     final DartVmServiceStackFrame frame = getStackFrame(e);
     if (frame != null) {
       frame.dropFrame();
+      // Once the debugger has been asked to drop the frame. The frame is never reported.
+      Analytics.report(AnalyticsData.forAction(ID, e.getPlace(), e.getProject()));
     }
   }
 
