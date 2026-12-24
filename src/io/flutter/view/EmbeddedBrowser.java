@@ -18,6 +18,7 @@ import com.intellij.ui.content.ContentManager;
 import com.intellij.util.ui.JBUI;
 import io.flutter.analytics.Analytics;
 import io.flutter.analytics.AnalyticsConstants;
+import io.flutter.run.OpenDevToolsAction;
 import io.flutter.utils.AsyncUtils;
 import io.flutter.utils.LabelInput;
 import io.flutter.utils.OpenApiUtils;
@@ -48,6 +49,12 @@ import java.util.function.Function;
  * windows. Each tab can display the contents of an independent URL.
  */
 public abstract class EmbeddedBrowser {
+  /**
+   * The analytics place of the links shown in a tool window when the embedded browser can't be used: by this class and
+   * {@link InspectorView}, in place of the browser.
+   */
+  public static final String FALLBACK_PLACE = "FlutterEmbeddedBrowserFallback"; //NON-NLS
+
   static public class BrowserTab {
     public BrowserTab(@NotNull ContentManager contentManager) {
       this.urlFuture = new CompletableFuture<>();
@@ -232,11 +239,20 @@ public abstract class EmbeddedBrowser {
   }
 
   protected void showLabelsWithUrlLink(@NotNull List<LabelInput> labels, @NotNull ContentManager contentManager) {
-    labels.add(new LabelInput("Open DevTools in the browser?", (linkLabel, data) -> {
-      openLinkInStandardBrowser(contentManager);
-    }));
+    labels.add(openInBrowserLink(project, () -> openLinkInStandardBrowser(contentManager)));
 
     showLabels(labels, contentManager);
+  }
+
+  /**
+   * The "Open DevTools in the browser?" link of a fallback panel. A click on it reports an action event with the id of the
+   * registered action that opens DevTools in the browser, and {@link #FALLBACK_PLACE} as its place, and then runs {@code open}.
+   */
+  static @NotNull LabelInput openInBrowserLink(@Nullable Project project, @NotNull Runnable open) {
+    return new LabelInput("Open DevTools in the browser?", (linkLabel, data) -> {
+      Analytics.reportClick(project, OpenDevToolsAction.ID, FALLBACK_PLACE);
+      open.run();
+    });
   }
 
   protected void showMessage(@NotNull String message, @NotNull ContentManager contentManager) {

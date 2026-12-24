@@ -21,7 +21,7 @@ import java.util.Set;
 import static org.junit.Assert.assertEquals;
 
 /**
- * Helpers for tests of the analytics events reported by a notification's actions.
+ * Helpers for tests of the analytics events reported by a notification's actions, and by other clicks reported the same way.
  */
 public class NotificationTesting {
   private NotificationTesting() {

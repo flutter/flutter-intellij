@@ -69,6 +69,10 @@ public class JxBrowserManager {
   public static CompletableFuture<JxBrowserStatus> installation = new CompletableFuture<>();
   @NotNull
   public static final String ANALYTICS_CATEGORY = "jxbrowser";
+
+  /** The analytics id of a "Retry installation?" link, shown where the installation failed: it calls {@link #retryFromFailed}. */
+  public static final String RETRY_INSTALL_ID = "flutter.jxbrowser.retryInstall"; //NON-NLS
+
   private static InstallationFailedReason latestFailureReason;
   private final JxBrowserUtils jxBrowserUtils;
   private final FileUtils fileUtils;

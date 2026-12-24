@@ -5,10 +5,12 @@
  */
 package io.flutter.jxbrowser;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.ide.ui.UISettingsUtils;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.serviceContainer.NonInjectable;
 import com.intellij.ui.content.ContentManager;
 import com.intellij.util.SmartList;
 import com.teamdev.jxbrowser.browser.Browser;
@@ -28,6 +30,7 @@ import com.teamdev.jxbrowser.view.swing.callback.DefaultAlertCallback;
 import com.teamdev.jxbrowser.view.swing.callback.DefaultConfirmCallback;
 import com.teamdev.jxbrowser.zoom.Zoom;
 import com.teamdev.jxbrowser.zoom.ZoomLevel;
+import io.flutter.analytics.Analytics;
 import io.flutter.analytics.AnalyticsConstants;
 import io.flutter.logging.PluginLogger;
 import io.flutter.settings.FlutterSettings;
@@ -168,11 +171,17 @@ public class EmbeddedJxBrowser extends EmbeddedBrowser {
   }
 
   private EmbeddedJxBrowser(@NotNull Project project) {
+    this(project, JxBrowserManager.getInstance(), new JxBrowserUtils());
+  }
+
+  @VisibleForTesting
+  @NonInjectable
+  EmbeddedJxBrowser(@NotNull Project project, @NotNull JxBrowserManager jxBrowserManager, @NotNull JxBrowserUtils jxBrowserUtils) {
     super(project);
     this.project = project;
 
-    this.jxBrowserManager = JxBrowserManager.getInstance();
-    this.jxBrowserUtils = new JxBrowserUtils();
+    this.jxBrowserManager = jxBrowserManager;
+    this.jxBrowserUtils = jxBrowserUtils;
     final JxBrowserStatus jxBrowserStatus = jxBrowserManager.getStatus();
 
     if (jxBrowserStatus.equals(JxBrowserStatus.NOT_INSTALLED) || jxBrowserStatus.equals(JxBrowserStatus.INSTALLATION_SKIPPED)) {
@@ -331,6 +340,7 @@ public class EmbeddedJxBrowser extends EmbeddedBrowser {
       // Allow the user to manually restart or open the equivalent page in a non-embedded browser window.
       inputs.add(new LabelInput("JxBrowser installation failed."));
       inputs.add(new LabelInput("Retry installation?", (linkLabel, data) -> {
+        Analytics.reportClick(project, JxBrowserManager.RETRY_INSTALL_ID, FALLBACK_PLACE);
         jxBrowserManager.retryFromFailed(project);
         handleJxBrowserInstallationInProgress(contentManager);
       }));
