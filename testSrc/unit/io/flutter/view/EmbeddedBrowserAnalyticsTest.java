@@ -5,13 +5,20 @@
  */
 package io.flutter.view;
 
+import com.intellij.ide.browsers.BrowserLauncher;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.content.ContentManager;
 import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import io.flutter.analytics.AnalyticsConstants;
+import io.flutter.run.OpenDevToolsAction;
+import io.flutter.testing.LabelInputTesting;
+import io.flutter.testing.NotificationTesting;
+import io.flutter.utils.LabelInput;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,12 +29,17 @@ import java.util.function.Supplier;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 public class EmbeddedBrowserAnalyticsTest extends BasePlatformTestCase {
   private static final String TOOL_WINDOW_ID = "Flutter Inspector";
+  private static final String PANEL_URL = "http://127.0.0.1:9100/";
 
   public void testOpenedReportsNewTabThenReusedTab() {
     final EmbeddedTab embeddedTab = mock(EmbeddedTab.class);
@@ -67,6 +79,62 @@ public class EmbeddedBrowserAnalyticsTest extends BasePlatformTestCase {
     assertEvent(event, AnalyticsConstants.EMBEDDED_BROWSER_FAILED, true, AnalyticsConstants.REASON_LOAD_FAILED);
   }
 
+  public void testOpenInBrowserLinkReportsAndOpensThePanelUrl() {
+    final BrowserLauncher browserLauncher = mockBrowserLauncher();
+    final List<AnalyticsData> events = new ArrayList<>();
+    // A click is reported before its link does its work.
+    doAnswer(invocation -> {
+      assertSize(1, events);
+      return null;
+    }).when(browserLauncher).browse(PANEL_URL, null);
+    final TestBrowser browser = new TestBrowser(() -> null);
+    final ToolWindow toolWindow = toolWindow();
+    // As when JxBrowser isn't installed: no tab is created, and openPanel leaves its URL for the link. (Its own event isn't recorded.)
+    open(browser, toolWindow);
+
+    LabelInputTesting.click(fallbackLink(browser, toolWindow.getContentManager()), events);
+
+    assertFallbackClick(events);
+    // The link still does its job, here without a real browser.
+    verify(browserLauncher).browse(PANEL_URL, null);
+    verifyNoMoreInteractions(browserLauncher);
+  }
+
+  public void testOpenInBrowserLinkReportsBeforeItFindsNoUrl() {
+    final BrowserLauncher browserLauncher = mockBrowserLauncher();
+    final List<AnalyticsData> events = new ArrayList<>();
+    // No panel was opened, so the link has no URL to open and only shows a message: the click counts all the same.
+    final TestBrowser browser = new TestBrowser(() -> null);
+
+    LabelInputTesting.click(fallbackLink(browser, toolWindow().getContentManager()), events);
+
+    assertFallbackClick(events);
+    verifyNoInteractions(browserLauncher);
+  }
+
+  /** The link that {@code showLabelsWithUrlLink} adds to the labels of a fallback panel. */
+  private static @NotNull LabelInput fallbackLink(@NotNull TestBrowser browser, @NotNull ContentManager contentManager) {
+    final List<LabelInput> labels = new ArrayList<>();
+    labels.add(new LabelInput("Installing JxBrowser..."));
+    browser.showLabelsWithUrlLink(labels, contentManager);
+    assertEquals(List.of("Open DevTools in the browser?"), LabelInputTesting.linkTexts(labels));
+    return LabelInputTesting.link(labels, "Open DevTools in the browser?");
+  }
+
+  private void assertFallbackClick(@NotNull List<AnalyticsData> events) {
+    // The id of the registered action that opens DevTools in the browser. Only the id, type and place: never the URL.
+    NotificationTesting.assertClickEvent(OpenDevToolsAction.ID, EmbeddedBrowser.FALLBACK_PLACE, events);
+    // Events without a project are dropped by the Dart reporter.
+    assertSame(getProject(), events.get(0).getProject());
+  }
+
+  private @NotNull BrowserLauncher mockBrowserLauncher() {
+    final BrowserLauncher browserLauncher = mock(BrowserLauncher.class);
+    ServiceContainerUtil.replaceService(
+      ApplicationManager.getApplication(), BrowserLauncher.class, browserLauncher, getTestRootDisposable());
+    return browserLauncher;
+  }
+
   private void assertEvent(@NotNull AnalyticsData event, @NotNull String id, boolean newTab, @Nullable String reason) {
     assertEquals(id, event.getId());
     assertEquals(AnalyticsConstants.EMBEDDED_BROWSER_TYPE, event.getData().get("type"));
@@ -85,7 +153,7 @@ public class EmbeddedBrowserAnalyticsTest extends BasePlatformTestCase {
 
   private static void open(@NotNull TestBrowser browser, @NotNull ToolWindow toolWindow) {
     final BrowserUrlProvider urlProvider = mock(BrowserUrlProvider.class);
-    when(urlProvider.getBrowserUrl()).thenReturn("http://127.0.0.1:9100/");
+    when(urlProvider.getBrowserUrl()).thenReturn(PANEL_URL);
     browser.openPanel(toolWindow, "tab", null, urlProvider, error -> {});
   }
 

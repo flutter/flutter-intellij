@@ -25,6 +25,7 @@ import com.intellij.util.ui.UIUtil;
 import io.flutter.FlutterBundle;
 import io.flutter.FlutterUtils;
 import io.flutter.actions.RefreshToolWindowAction;
+import io.flutter.analytics.Analytics;
 import io.flutter.devtools.DevToolsIdeFeature;
 import io.flutter.devtools.DevToolsUrl;
 import io.flutter.devtools.DevToolsUtils;
@@ -294,9 +295,7 @@ public class InspectorView implements Disposable {
   }
 
   private LabelInput openDevToolsLabel(FlutterApp app, ToolWindow toolWindow, DevToolsIdeFeature ideFeature) {
-    return new LabelInput("Open DevTools in the browser?", (linkLabel, data) -> {
-      presentDevTools(app, toolWindow, false, ideFeature);
-    });
+    return EmbeddedBrowser.openInBrowserLink(myProject, () -> presentDevTools(app, toolWindow, false, ideFeature));
   }
 
   protected void handleJxBrowserInstallationInProgress(FlutterApp app, ToolWindow toolWindow,
@@ -376,6 +375,7 @@ public class InspectorView implements Disposable {
       // Allow the user to manually restart or open the equivalent page in a non-embedded browser window.
       inputs.add(new LabelInput("JxBrowser installation failed."));
       inputs.add(new LabelInput("Retry installation?", (linkLabel, data) -> {
+        Analytics.reportClick(myProject, JxBrowserManager.RETRY_INSTALL_ID, EmbeddedBrowser.FALLBACK_PLACE);
         jxBrowserManager.retryFromFailed(app.getProject());
         handleJxBrowserInstallationInProgress(app, toolWindow, ideFeature);
       }));

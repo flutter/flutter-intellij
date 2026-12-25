@@ -31,7 +31,10 @@ import java.util.List;
 import java.util.Objects;
 
 public class OpenDevToolsAction extends DumbAwareAction {
-  /** The analytics id for every entry point; also the id of the Tools > Flutter menu action in {@code plugin.xml}. */
+  /**
+   * The analytics id for every entry point; also the id of the Tools > Flutter menu action in {@code plugin.xml}. The "Open
+   * DevTools in the browser?" links shown in place of an embedded browser report it too, with their own place.
+   */
   public static final String ID = "flutter.devtools.open"; //NON-NLS
 
   private static final @NotNull Logger LOG = PluginLogger.createLogger(OpenDevToolsAction.class);
