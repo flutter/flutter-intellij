@@ -50,3 +50,9 @@ skipLabels: [blocked, waiting for customer response]
 
 # Safety cap: the most PRs a single run may change.
 maxWritesPerRun: 5
+
+# Health checks. A run fails if a PR that needs a reviewer has gone this many
+# hours without one (the workflow gets several tries in that time), or if the
+# same workflow in watchRepo hasn't run for this long (disabled or broken).
+staleAfterHours: 2
+watchRepo: flutter/dart-intellij-third-party

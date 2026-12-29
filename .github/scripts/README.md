@@ -2,7 +2,7 @@
 
 `.github/workflows/assign-reviewers.yaml` runs every 20 minutes and requests **one** reviewer per open PR. While `.github/CODEOWNERS` still has `* @helin24 @pq`, the workflow trims those double requests down to one; once that rule is removed, the workflow's pick is the only automatic request.
 
-This is the same workflow as in [flutter/dart-intellij-third-party](https://github.com/flutter/dart-intellij-third-party/tree/main/.github/scripts). Keep `assign-reviewers.js` and its tests identical in both repos; per-repo differences belong in `.github/assign-reviewers.yml`.
+This is the same workflow as in [flutter/dart-intellij-third-party](https://github.com/flutter/dart-intellij-third-party/tree/main/.github/scripts). Keep `assign-reviewers.js` identical in both repos, and its tests identical apart from the `watchRepo` value they mirror (each repo watches the other). Other per-repo differences belong in `.github/assign-reviewers.yml`.
 
 - **Who reviews what** (lanes, substitutes, paths, bot authors) is in **`.github/assign-reviewers.yml`**. Edit that file to change assignments; the code doesn't need to change.
 - The logic is in `assign-reviewers.js`, and the tests are in `assign-reviewers.test.js`.
@@ -49,5 +49,17 @@ The presubmit job `assign-reviewers-tests` runs these on every PR. To run them l
 node --test .github/scripts/*.test.js
 ```
 
-## Failures
-A run fails (red X) when a PR has no available reviewer, an API call fails (after retries), `only_pr` or `ASSIGN_SINCE` is invalid, or more than 5 PRs would change in one run. GitHub emails whoever last edited the `cron` line.
+## Failures and warnings
+The workflow runs every 20 minutes, so a GitHub hiccup in one run is fixed by the next. Problems that are likely to clear up on their own are warnings; problems that need a person are failures.
+
+**Warnings** (the run still passes):
+- A GitHub server error (5xx) or network error while handling one PR. The next run tries that PR again.
+- A reviewer in `.github/assign-reviewers.yml` can't be requested because they aren't a collaborator anymore. The run picks someone else and names the login in the warning; remove them from the config (or add them to `REVIEWERS_AWAY`).
+
+**Failures** (red X; GitHub emails whoever last edited the `cron` line):
+- Listing open PRs still fails after waiting out a short outage (about 1.5 minutes of extra retries).
+- A PR that needs a reviewer has gone more than `staleAfterHours` (2) hours without one. This catches problems that only show up as warnings in each run, and runs that pass without doing their job.
+- The same workflow in `watchRepo` (the other plugin repo) hasn't run for `staleAfterHours`, so a workflow that stops entirely (disabled, deleted, or broken) gets noticed by its twin.
+- Any other API error (for example a 401, 403, or 404), a PR with no available reviewer, an invalid `only_pr` or `ASSIGN_SINCE`, or more than 5 PRs changing in one run.
+
+The overdue-PR check only runs on live scheduled runs (dry runs never request anyone). The `watchRepo` check runs on every scheduled run. Neither runs for `only_pr` tests.
