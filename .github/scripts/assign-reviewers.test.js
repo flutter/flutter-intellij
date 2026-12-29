@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const run = require('./assign-reviewers.js');
-const {classify, pickReviewer, decide, quickSkip, loadConfig} = run;
+const {classify, pickReviewer, decide, quickSkip, loadConfig, isTransient, waitingSince} = run;
 
 // Mirrors .github/assign-reviewers.yml, so the tests don't depend on a YAML parser.
 // A separate test (below) checks the real file when `yq` is installed.
@@ -27,8 +27,12 @@ const RAW_CONFIG = {
   ],
   skipLabels: ['blocked', 'waiting for customer response'],
   maxWritesPerRun: 5,
+  staleAfterHours: 2,
+  watchRepo: 'flutter/dart-intellij-third-party',
 };
 const config = loadConfig(RAW_CONFIG);
+// Most run() tests don't care about the twin-repo check.
+const noWatch = loadConfig({...RAW_CONFIG, watchRepo: undefined});
 
 // A minimal pull request, as returned by the GitHub REST API. Override fields per test.
 const pr = (overrides = {}) => ({
@@ -167,9 +171,16 @@ test('quickSkip: decides from the PR alone when it can', () => {
 
 // `freshChanges` simulates edits made between the first read and the re-check
 // right before writing: {prNumber: {field: value}}.
-function fakeGitHub(prs, freshChanges = {}) {
-  const calls = {request: [], remove: [], get: 0, details: 0};
+// `opts` injects failures and extra data:
+//   listErrors     errors thrown by successive PR listings (then it succeeds)
+//   detailErrors   {prNumber: error} thrown while loading a PR's details
+//   requestErrors  {login: error} thrown when requesting that reviewer
+//   timelines      {prNumber: [events]}
+//   watchRuns      workflow runs returned for the watched repo, or an error to throw
+function fakeGitHub(prs, freshChanges = {}, opts = {}) {
+  const calls = {request: [], remove: [], get: 0, details: 0, lists: 0, watch: 0};
   const byNumber = Object.fromEntries(prs.map((p) => [p.number, p]));
+  const listErrors = [...(opts.listErrors || [])];
   const rest = {
     pulls: {
       list: 'list',
@@ -179,14 +190,33 @@ function fakeGitHub(prs, freshChanges = {}) {
         calls.get++;
         return {data: {...byNumber[pull_number], ...freshChanges[pull_number]}};
       },
-      requestReviewers: async (a) => calls.request.push(a),
+      requestReviewers: async (a) => {
+        const error = (opts.requestErrors || {})[a.reviewers[0]];
+        if (error) throw error;
+        calls.request.push(a);
+      },
       removeRequestedReviewers: async (a) => calls.remove.push(a),
     },
     issues: {listEventsForTimeline: 'timeline'},
+    actions: {
+      listWorkflowRuns: async (a) => {
+        calls.watch++;
+        calls.watchArgs = a;
+        if (opts.watchRuns instanceof Error) throw opts.watchRuns;
+        return {data: {workflow_runs: opts.watchRuns || []}};
+      },
+    },
   };
-  const paginate = async (fn) => {
-    if (fn === 'list') return prs;
+  const paginate = async (fn, args) => {
+    if (fn === 'list') {
+      calls.lists++;
+      if (listErrors.length > 0) throw listErrors.shift();
+      return prs;
+    }
     calls.details++; // files, reviews, or timeline
+    const error = (opts.detailErrors || {})[args.pull_number];
+    if (error) throw error;
+    if (fn === 'timeline') return (opts.timelines || {})[args.issue_number] || [];
     return [];
   };
   return {github: {rest, paginate}, calls};
@@ -194,27 +224,38 @@ function fakeGitHub(prs, freshChanges = {}) {
 
 function fakeCore() {
   const summary = {addHeading: () => summary, addRaw: () => summary, addTable: () => summary, write: async () => {}};
-  return {summary, info: () => {}, notice: () => {}, warning: () => {}, failed: null, setFailed(m) { this.failed = m; }};
+  return {
+    summary,
+    warnings: [],
+    info: () => {},
+    notice: () => {},
+    warning(m) { this.warnings.push(m); },
+    failed: null,
+    setFailed(m) { this.failed = m; },
+  };
 }
+
+// An HTTP error like the ones Octokit throws.
+const httpError = (status, message = `HTTP ${status}`) => Object.assign(new Error(message), {status});
 
 const context = {repo: {owner: 'flutter', repo: 'dart-intellij-third-party'}};
 
 test('run: unset ASSIGN_DRY_RUN means dry run (no writes)', async () => {
   const {github, calls} = fakeGitHub([pr({number: 11})]);
-  await run({github, context, core: fakeCore(), config, env: {ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
+  await run({github, context, core: fakeCore(), config: noWatch, env: {ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
   assert.equal(calls.request.length, 0);
   assert.equal(calls.remove.length, 0);
 });
 
 test('run: no ASSIGN_SINCE means nothing happens', async () => {
   const {github, calls} = fakeGitHub([pr({number: 11})]);
-  const out = await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false'}});
+  const out = await run({github, context, core: fakeCore(), config: noWatch, env: {ASSIGN_DRY_RUN: 'false'}});
   assert.equal(out.rows.length, 0);
   assert.equal(calls.request.length, 0);
 });
 
 test('run: live mode adds first, then removes; ignores PRs before ASSIGN_SINCE', async () => {
-  const swapConfig = loadConfig({...RAW_CONFIG, lanes: {...RAW_CONFIG.lanes, lsp: ['alice']}});
+  const swapConfig = loadConfig({...RAW_CONFIG, watchRepo: undefined, lanes: {...RAW_CONFIG.lanes, lsp: ['alice']}});
   const {github, calls} = fakeGitHub([
     pr({number: 11, title: '[lsp] x', requested_reviewers: users('pq', 'helin24')}),
     pr({number: 12, created_at: '2026-10-01T00:00:00Z'}),
@@ -226,7 +267,7 @@ test('run: live mode adds first, then removes; ignores PRs before ASSIGN_SINCE',
 
 test('run: only_pr with write works in dry run (canary)', async () => {
   const {github, calls} = fakeGitHub([pr({number: 11})]);
-  await run({github, context, core: fakeCore(), config, env: {ONLY_PR: '11', FORCE_WRITE: 'true'}});
+  await run({github, context, core: fakeCore(), config: noWatch, env: {ONLY_PR: '11', FORCE_WRITE: 'true'}});
   assert.equal(calls.request.length, 1);
 });
 
@@ -234,7 +275,7 @@ test('run: only_pr that is not a number fails and writes nothing', async () => {
   const {github, calls} = fakeGitHub([pr({number: 11})]);
   let message = '';
   try {
-    await run({github, context, core: fakeCore(), config, env: {ONLY_PR: 'abc', FORCE_WRITE: 'true'}});
+    await run({github, context, core: fakeCore(), config: noWatch, env: {ONLY_PR: 'abc', FORCE_WRITE: 'true'}});
   } catch (e) {
     message = e.message;
   }
@@ -245,14 +286,14 @@ test('run: only_pr that is not a number fails and writes nothing', async () => {
 
 test('run: does not write if a team was requested since the first read', async () => {
   const {github, calls} = fakeGitHub([pr({number: 11})], {11: {requested_teams: [{slug: 'reviewers'}]}});
-  const out = await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
+  const out = await run({github, context, core: fakeCore(), config: noWatch, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
   assert.equal(calls.request.length, 0);
   assert.equal(out.rows[0].applied, false);
 });
 
 test('run: skips hand-picked PRs without loading their details', async () => {
   const {github, calls} = fakeGitHub([pr({number: 11, requested_reviewers: users('someone-else')})]);
-  const out = await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
+  const out = await run({github, context, core: fakeCore(), config: noWatch, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
   assert.equal(calls.details, 0);
   assert.equal(out.rows[0].d.reason, 'reviewer already chosen');
   assert.equal(calls.request.length, 0);
@@ -262,7 +303,7 @@ test('run: an invalid ASSIGN_SINCE fails instead of silently doing nothing', asy
   const {github, calls} = fakeGitHub([pr({number: 11})]);
   let message = '';
   try {
-    await run({github, context, core: fakeCore(), config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-13-45'}});
+    await run({github, context, core: fakeCore(), config: noWatch, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-13-45'}});
   } catch (e) {
     message = e.message;
   }
@@ -274,12 +315,176 @@ test('run: write cap stops after maxWritesPerRun', async () => {
   const many = Array.from({length: 8}, (_, i) => pr({number: 20 + i}));
   const {github, calls} = fakeGitHub(many);
   const core = fakeCore();
-  await run({github, context, core, config, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
+  await run({github, context, core, config: noWatch, env: {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'}});
   assert.equal(calls.request.length, config.maxWritesPerRun);
   assert.match(core.failed, /write cap/);
 });
 
+// --- run(): resilience and health checks ---
+
+const LIVE = {ASSIGN_DRY_RUN: 'false', ASSIGN_SINCE: '2026-11-01T00:00:00Z'};
+const NOW = Date.parse('2026-12-20T12:00:00Z');
+const hoursAgo = (h) => new Date(NOW - h * 3600e3).toISOString();
+const noSleep = async () => {};
+
+test('isTransient: 5xx and network errors are transient; 4xx are not', () => {
+  assert.equal(isTransient(httpError(503)), true);
+  assert.equal(isTransient(httpError(502)), true);
+  assert.equal(isTransient(Object.assign(new Error('read ECONNRESET'), {code: 'ECONNRESET'})), true);
+  assert.equal(isTransient(httpError(403)), false);
+  assert.equal(isTransient(httpError(404)), false);
+  assert.equal(isTransient(httpError(422)), false);
+  assert.equal(isTransient(new Error('TypeError: x is undefined')), false);
+});
+
+test('run: a 5xx on one PR is a warning, not a failure, and other PRs still get reviewers', async () => {
+  const {github, calls} = fakeGitHub([pr({number: 11, created_at: hoursAgo(1)}), pr({number: 12, created_at: hoursAgo(1)})], {}, {
+    detailErrors: {11: httpError(503, 'Service Unavailable')},
+  });
+  const core = fakeCore();
+  const out = await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: noSleep});
+  assert.equal(core.failed, null);
+  assert.match(core.warnings.join('\n'), /#11: transient GitHub error \(503\)/);
+  assert.deepEqual(calls.request.map((c) => c.pull_number), [12]);
+  assert.equal(out.rows.find((r) => r.pr.number === 11).transient, true);
+});
+
+test('run: listing PRs waits out a short outage', async () => {
+  const {github, calls} = fakeGitHub([pr({number: 11})], {}, {listErrors: [httpError(503)]});
+  const waits = [];
+  const core = fakeCore();
+  await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: async (ms) => waits.push(ms)});
+  assert.equal(calls.lists, 2);
+  assert.deepEqual(waits, [30000]);
+  assert.equal(core.failed, null);
+  assert.equal(calls.request.length, 1);
+});
+
+test('run: listing PRs fails the run if GitHub stays down', async () => {
+  const {github, calls} = fakeGitHub([pr({number: 11})], {}, {listErrors: [httpError(503), httpError(503), httpError(503)]});
+  const waits = [];
+  await assert.rejects(
+    run({github, context, core: fakeCore(), config: noWatch, env: LIVE, now: NOW, sleep: async (ms) => waits.push(ms)}),
+    /HTTP 503/,
+  );
+  assert.equal(calls.lists, 3);
+  assert.deepEqual(waits, [30000, 60000]);
+  assert.equal(calls.request.length, 0);
+});
+
+test('run: a non-transient listing error fails right away', async () => {
+  const {github, calls} = fakeGitHub([pr({number: 11})], {}, {listErrors: [httpError(403, 'Resource not accessible by integration')]});
+  const waits = [];
+  await assert.rejects(
+    run({github, context, core: fakeCore(), config: noWatch, env: LIVE, now: NOW, sleep: async (ms) => waits.push(ms)}),
+    /Resource not accessible/,
+  );
+  assert.equal(calls.lists, 1);
+  assert.deepEqual(waits, []);
+});
+
+test('run: a reviewer who lost access is named in a warning and someone else is picked', async () => {
+  const notCollaborator = httpError(422, 'Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the repo.');
+  // PR 11 in the default lane rotates to helin24 first.
+  const {github, calls} = fakeGitHub([pr({number: 11, created_at: hoursAgo(1)})], {}, {requestErrors: {helin24: notCollaborator}});
+  const core = fakeCore();
+  await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: noSleep});
+  assert.equal(core.failed, null);
+  assert.match(core.warnings.join('\n'), /"helin24" is in \.github\/assign-reviewers\.yml but can't be requested/);
+  assert.deepEqual(calls.request.map((c) => c.reviewers), [['pq']]);
+});
+
+test('run: if nobody left in the config can be requested, the run fails', async () => {
+  const notCollaborator = httpError(422, 'not a collaborator of the repo');
+  const {github, calls} = fakeGitHub([pr({number: 11, created_at: hoursAgo(1)})], {}, {requestErrors: {helin24: notCollaborator, pq: notCollaborator}});
+  const core = fakeCore();
+  await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: noSleep});
+  assert.match(core.failed, /#11: no available reviewer/);
+  assert.equal(calls.request.length, 0);
+});
+
+test('run: other 422s are still errors', async () => {
+  const {github} = fakeGitHub([pr({number: 11, created_at: hoursAgo(1)})], {}, {requestErrors: {helin24: httpError(422, 'Validation Failed')}});
+  const core = fakeCore();
+  await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: noSleep});
+  assert.match(core.failed, /#11: Validation Failed/);
+});
+
+test('run: a PR waiting longer than staleAfterHours without a reviewer fails the run', async () => {
+  const {github} = fakeGitHub([pr({number: 11, created_at: hoursAgo(3)}), pr({number: 12, created_at: hoursAgo(1)})], {}, {
+    detailErrors: {11: httpError(503), 12: httpError(503)},
+  });
+  const core = fakeCore();
+  await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: noSleep});
+  assert.match(core.failed, /No reviewer for more than 2h: #11 /);
+  assert.doesNotMatch(core.failed, /#12/);
+});
+
+test('run: waiting time starts when a draft was marked ready, not when it was opened', async () => {
+  const ready = [{event: 'ready_for_review', created_at: hoursAgo(0.5)}];
+  assert.equal(waitingSince(pr({created_at: hoursAgo(10)}), ready), hoursAgo(0.5));
+  assert.equal(waitingSince(pr({created_at: hoursAgo(10)}), []), hoursAgo(10));
+
+  // Opened 10h ago as a draft, readied 30 minutes ago, then a write fails transiently.
+  const {github} = fakeGitHub([pr({number: 11, created_at: hoursAgo(10)})], {}, {
+    timelines: {11: ready},
+    requestErrors: {helin24: httpError(502)},
+  });
+  const core = fakeCore();
+  await run({github, context, core, config: noWatch, env: LIVE, now: NOW, sleep: noSleep});
+  assert.equal(core.failed, null);
+});
+
+test('run: the overdue check is skipped in dry runs and single-PR tests', async () => {
+  const old = [pr({number: 11, created_at: hoursAgo(5)})];
+  const dry = fakeCore();
+  await run({github: fakeGitHub(old).github, context, core: dry, config: noWatch, env: {ASSIGN_SINCE: LIVE.ASSIGN_SINCE}, now: NOW, sleep: noSleep});
+  assert.equal(dry.failed, null);
+  const canary = fakeCore();
+  const opts = {requestErrors: {helin24: httpError(503)}};
+  await run({github: fakeGitHub(old, {}, opts).github, context, core: canary, config: noWatch, env: {ONLY_PR: '11', FORCE_WRITE: 'true'}, now: NOW, sleep: noSleep});
+  assert.equal(canary.failed, null);
+});
+
+test('run: fails if the watched repo\'s workflow has stopped running', async () => {
+  const quiet = fakeGitHub([], {}, {watchRuns: [{created_at: hoursAgo(3), conclusion: 'success'}]});
+  const core = fakeCore();
+  await run({github: quiet.github, context, core, config, env: LIVE, now: NOW, sleep: noSleep});
+  assert.match(core.failed, /flutter\/dart-intellij-third-party: assign-reviewers\.yaml hasn't run since/);
+  assert.deepEqual(quiet.calls.watchArgs, {owner: 'flutter', repo: 'dart-intellij-third-party', workflow_id: 'assign-reviewers.yaml', per_page: 1});
+
+  // A recent run, even a failing one, means it's alive (failures alert on their own).
+  const alive = fakeGitHub([], {}, {watchRuns: [{created_at: hoursAgo(0.3), conclusion: 'failure'}]});
+  const ok = fakeCore();
+  await run({github: alive.github, context, core: ok, config, env: LIVE, now: NOW, sleep: noSleep});
+  assert.equal(ok.failed, null);
+});
+
+test('run: watched-repo check fails on 404, warns on other errors, and skips single-PR tests', async () => {
+  const gone = fakeCore();
+  await run({github: fakeGitHub([], {}, {watchRuns: httpError(404)}).github, context, core: gone, config, env: LIVE, now: NOW, sleep: noSleep});
+  assert.match(gone.failed, /not found; was it removed or renamed/);
+
+  const flaky = fakeCore();
+  await run({github: fakeGitHub([], {}, {watchRuns: httpError(503)}).github, context, core: flaky, config, env: LIVE, now: NOW, sleep: noSleep});
+  assert.equal(flaky.failed, null);
+  assert.match(flaky.warnings.join('\n'), /Couldn't check flutter\/dart-intellij-third-party/);
+
+  const single = fakeGitHub([pr({number: 11})], {}, {watchRuns: [{created_at: hoursAgo(9)}]});
+  const canary = fakeCore();
+  await run({github: single.github, context, core: canary, config, env: {ONLY_PR: '11'}, now: NOW, sleep: noSleep});
+  assert.equal(single.calls.watch, 0);
+  assert.equal(canary.failed, null);
+});
+
 // --- config file ---
+
+test('loadConfig validates the health-check settings', () => {
+  assert.equal(loadConfig({...RAW_CONFIG, staleAfterHours: undefined}).staleAfterHours, 2);
+  assert.equal(loadConfig({...RAW_CONFIG, watchRepo: undefined}).watchRepo, null);
+  assert.throws(() => loadConfig({...RAW_CONFIG, staleAfterHours: 0}), /staleAfterHours must be a positive number/);
+  assert.throws(() => loadConfig({...RAW_CONFIG, watchRepo: 'flutter-intellij'}), /watchRepo must be "owner\/repo"/);
+});
 
 test('loadConfig rejects a malformed config with a clear message', () => {
   let message = '';
@@ -308,4 +513,6 @@ test('the checked-in .github/assign-reviewers.yml loads and matches the test con
   assert.deepEqual(fromFile.substitutes, config.substitutes);
   assert.equal(fromFile.lspPathPattern.source, config.lspPathPattern.source);
   assert.equal(fromFile.buildPathPattern.source, config.buildPathPattern.source);
+  assert.equal(fromFile.staleAfterHours, config.staleAfterHours);
+  assert.equal(fromFile.watchRepo, config.watchRepo);
 });

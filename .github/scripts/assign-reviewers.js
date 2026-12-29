@@ -9,6 +9,11 @@
  * live in .github/assign-reviewers.yml. See README.md in this directory for
  * the settings and kill switch.
  *
+ * Failure policy (see "Failures and warnings" in README.md): transient GitHub
+ * errors on a single PR and reviewers who lost access are warnings, because the
+ * next run (20 minutes later) handles them. Overdue PRs and a silent twin
+ * workflow in config.watchRepo are failures, so persistent problems still alert.
+ *
  * Overview:
  *   1. Pick a lane for the PR (lsp, build, or default).
  *   2. Pick a reviewer from that lane by rotating on the PR number.
@@ -47,6 +52,14 @@ function loadConfig(raw) {
   for (const [lane, logins] of Object.entries(raw.substitutes || {})) {
     substitutes[lane] = listOfStrings(logins, `substitutes.${lane}`);
   }
+  const staleAfterHours = raw.staleAfterHours === undefined ? 2 : raw.staleAfterHours;
+  if (typeof staleAfterHours !== 'number' || !(staleAfterHours > 0)) {
+    problems.push('staleAfterHours must be a positive number');
+  }
+  const watchRepo = raw.watchRepo === undefined ? null : raw.watchRepo;
+  if (watchRepo !== null && !(typeof watchRepo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(watchRepo))) {
+    problems.push('watchRepo must be "owner/repo"');
+  }
   const config = {
     lanes,
     substitutes,
@@ -58,6 +71,8 @@ function loadConfig(raw) {
     buildPathPattern: new RegExp(listOfStrings(raw.buildPaths, 'buildPaths').join('|') || '(?!)'),
     skipLabels: listOfStrings(raw.skipLabels, 'skipLabels').map((label) => label.toLowerCase()),
     maxWritesPerRun: raw.maxWritesPerRun,
+    staleAfterHours,
+    watchRepo,
   };
   if (!Number.isInteger(config.maxWritesPerRun) || config.maxWritesPerRun < 1) {
     problems.push('maxWritesPerRun must be a positive whole number');
@@ -95,6 +110,27 @@ function hasLabel(pr, names) {
 function sameMembers(a, b) {
   return a.length === b.length && a.every((x) => b.includes(x));
 }
+
+/**
+ * True for GitHub API errors that are worth retrying on the next run: server
+ * errors (5xx) and network failures. 4xx errors (bad token, missing permission,
+ * invalid request) are real problems and are not transient.
+ */
+function isTransient(e) {
+  if (!e) return false;
+  if (typeof e.status === 'number') return e.status >= 500;
+  return /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|fetch failed/i.test(`${e.code || ''} ${e.message || ''}`);
+}
+
+/** Thrown when GitHub refuses a review request because the login can't review this repo. */
+class NoAccessError extends Error {
+  constructor(logins, message) {
+    super(`can't request ${logins.join(', ')}: ${message}`);
+    this.logins = logins;
+  }
+}
+
+const HOUR_MS = 60 * 60 * 1000;
 
 /** Everyone who can be picked by this workflow. */
 function allReviewers(config) {
@@ -319,6 +355,26 @@ async function loadPullRequests(github, repoRef, settings) {
   return open.filter((pr) => !pr.draft && new Date(pr.created_at) >= settings.since);
 }
 
+/**
+ * Waits between attempts when listing PRs keeps hitting transient errors.
+ * Listing is the one call a run can't do without, so a short GitHub outage is
+ * waited out here (on top of github-script's own retries). If it's still
+ * failing after the last wait, the error is thrown and the run fails.
+ */
+const LIST_RETRY_DELAYS_MS = [30 * 1000, 60 * 1000];
+
+async function withPatience(fn, core, sleep, delays = LIST_RETRY_DELAYS_MS) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!isTransient(e) || attempt >= delays.length) throw e;
+      core.info(`Transient GitHub error (${e.status || e.message}); retrying in ${delays[attempt] / 1000}s.`);
+      await sleep(delays[attempt]);
+    }
+  }
+}
+
 /** Files, reviews, and timeline for one PR. */
 async function loadDetails(github, repoRef, number) {
   const [files, reviews, timeline] = await Promise.all([
@@ -344,7 +400,14 @@ async function apply(github, repoRef, pr, d) {
   if (!unchanged) return false;
 
   if (d.add.length > 0) {
-    await github.rest.pulls.requestReviewers({...repoRef, pull_number: pr.number, reviewers: d.add});
+    try {
+      await github.rest.pulls.requestReviewers({...repoRef, pull_number: pr.number, reviewers: d.add});
+    } catch (e) {
+      // Someone in the config lost access to the repo (it happened when a
+      // reviewer left before the config was updated).
+      if (e.status === 422 && /not a collaborator/i.test(e.message || '')) throw new NoAccessError(d.add, e.message);
+      throw e;
+    }
   }
   if (d.remove.length > 0) {
     await github.rest.pulls.removeRequestedReviewers({...repoRef, pull_number: pr.number, reviewers: d.remove});
@@ -376,21 +439,87 @@ async function report(core, rows, settings) {
   }
 }
 
+/**
+ * When a PR became ready for review: the last time it was marked ready, or
+ * when it was opened if it was never a draft.
+ */
+function waitingSince(pr, timeline) {
+  const readied = (timeline || []).filter((event) => event.event === 'ready_for_review' && event.created_at);
+  return readied.length > 0 ? readied[readied.length - 1].created_at : pr.created_at;
+}
+
+/**
+ * PRs that needed a reviewer, didn't get one in this run, and have been waiting
+ * longer than config.staleAfterHours. The workflow gets several chances in that
+ * time (it runs every 20 minutes), so these mean something is persistently
+ * wrong, even if each individual run only saw transient errors.
+ */
+function overduePullRequests(rows, config, now) {
+  return rows.filter(({pr, d, applied, changed, transient, since}) => {
+    const needsReviewer = transient || (d.action === 'request' && !applied && !changed);
+    const waited = now - new Date(since || pr.created_at).getTime();
+    return needsReviewer && loginsOf(pr.requested_reviewers).length === 0 && waited > config.staleAfterHours * HOUR_MS;
+  });
+}
+
+/**
+ * Checks that the same workflow in config.watchRepo is still running, so a
+ * workflow that stops entirely (disabled, deleted, or broken) gets noticed.
+ * Failing runs over there already alert on their own; this catches silence.
+ * Returns an error message, or null.
+ */
+async function checkWatchedRepo(github, config, core, now) {
+  if (!config.watchRepo) return null;
+  const [owner, repo] = config.watchRepo.split('/');
+  try {
+    const {data} = await github.rest.actions.listWorkflowRuns({owner, repo, workflow_id: 'assign-reviewers.yaml', per_page: 1});
+    const latest = data.workflow_runs && data.workflow_runs[0];
+    const last = latest ? new Date(latest.created_at).getTime() : 0;
+    if (now - last > config.staleAfterHours * HOUR_MS) {
+      const when = latest ? latest.created_at : 'ever';
+      return `${config.watchRepo}: assign-reviewers.yaml hasn't run since ${when}; is it disabled or broken?`;
+    }
+    return null;
+  } catch (e) {
+    if (e.status === 404) return `${config.watchRepo}: assign-reviewers.yaml not found; was it removed or renamed?`;
+    core.warning(`Couldn't check ${config.watchRepo}'s assign-reviewers runs (${e.status || e.message}); will try again next run.`);
+    return null;
+  }
+}
+
 /** Entry point, called from the workflow via actions/github-script. */
-async function run({github, context, core, env = process.env, config = loadConfigFile(env.ASSIGN_CONFIG_JSON)}) {
+async function run({
+  github,
+  context,
+  core,
+  env = process.env,
+  config = loadConfigFile(env.ASSIGN_CONFIG_JSON),
+  now = Date.now(),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
   const repoRef = context.repo; // {owner, repo}
   const settings = readSettings(env, core, config);
 
   if (settings.onlyPr === null && settings.since === null) {
     core.notice('ASSIGN_SINCE is not set; nothing to do.');
-    return {rows: [], errors: []};
+    return {rows: [], errors: [], warnings: []};
   }
 
   const rows = [];
   const errors = [];
+  const warnings = [];
+  const warn = (message) => {
+    warnings.push(message);
+    core.warning(message);
+  };
   let writes = 0;
 
-  for (const pr of await loadPullRequests(github, repoRef, settings)) {
+  // Listing PRs is the one call a run can't do without. withPatience() waits out
+  // a short outage; if GitHub is still failing, this throws and the run fails.
+  const prs = await withPatience(() => loadPullRequests(github, repoRef, settings), core, sleep);
+
+  for (const pr of prs) {
+    let since = pr.created_at;
     try {
       // Skip cheaply when the PR alone is enough to decide.
       const quick = quickSkip(pr, config);
@@ -400,32 +529,78 @@ async function run({github, context, core, env = process.env, config = loadConfi
       }
 
       const details = await loadDetails(github, repoRef, pr.number);
-      const d = decide({pr, ...details, away: settings.away, config});
+      since = waitingSince(pr, details.timeline);
+      let d = decide({pr, ...details, away: settings.away, config});
       let applied = false;
+      let changed = false;
 
       const wantsChange = d.action === 'request' || d.action === 'trim';
       if (settings.write && wantsChange) {
         if (writes >= config.maxWritesPerRun) {
           errors.push(`#${pr.number}: write cap (${config.maxWritesPerRun}) reached; stopping`);
-          rows.push({pr, d, applied});
+          rows.push({pr, d, applied, since});
           break;
         }
-        applied = await apply(github, repoRef, pr, d);
+        // If GitHub refuses a reviewer because they can't review this repo,
+        // skip them for the rest of the run and pick someone else.
+        for (;;) {
+          try {
+            applied = await apply(github, repoRef, pr, d);
+            break;
+          } catch (e) {
+            if (!(e instanceof NoAccessError)) throw e;
+            for (const login of e.logins) {
+              warn(
+                `"${login}" is in .github/assign-reviewers.yml but can't be requested as a reviewer ` +
+                  `(not a collaborator). Remove them from the config or add them to REVIEWERS_AWAY.`,
+              );
+              if (!settings.away.includes(login)) settings.away.push(login);
+            }
+            d = decide({pr, ...details, away: settings.away, config});
+            if (d.action !== 'request' && d.action !== 'trim') break;
+          }
+        }
         if (applied) writes++;
-        else d.reason += ' (skipped: reviewers changed since read)';
+        else if (d.action === 'request' || d.action === 'trim') {
+          changed = true;
+          d.reason += ' (skipped: reviewers changed since read)';
+        }
       }
 
       if (d.action === 'error') errors.push(`#${pr.number}: ${d.reason}`);
-      rows.push({pr, d, applied});
+      rows.push({pr, d, applied, changed, since});
     } catch (e) {
       // Keep going: one bad PR shouldn't block the rest.
-      errors.push(`#${pr.number}: ${e.message}`);
+      if (isTransient(e)) {
+        // The next run (20 minutes from now) tries again; overduePullRequests()
+        // below turns this into a failure if it keeps happening.
+        warn(`#${pr.number}: transient GitHub error (${e.status || e.message}); will retry next run.`);
+        rows.push({pr, d: decision('skip', `GitHub error (${e.status || e.message}); retry next run`), applied: false, transient: true, since});
+      } else {
+        errors.push(`#${pr.number}: ${e.message}`);
+      }
     }
+  }
+
+  // Health checks for scheduled live runs (not dry runs or single-PR tests).
+  const fullLiveRun = settings.write && settings.onlyPr === null;
+  if (fullLiveRun) {
+    const overdue = overduePullRequests(rows, config, now);
+    if (overdue.length > 0) {
+      errors.push(
+        `No reviewer for more than ${config.staleAfterHours}h: ` +
+          overdue.map(({pr, d}) => `#${pr.number} (${d.reason})`).join(', '),
+      );
+    }
+  }
+  if (settings.onlyPr === null) {
+    const watchError = await checkWatchedRepo(github, config, core, now);
+    if (watchError) errors.push(watchError);
   }
 
   await report(core, rows, settings);
   if (errors.length > 0) core.setFailed(errors.join('\n'));
-  return {rows, errors};
+  return {rows, errors, warnings};
 }
 
 module.exports = run;
@@ -435,3 +610,5 @@ module.exports.pickReviewer = pickReviewer;
 module.exports.decide = decide;
 module.exports.quickSkip = quickSkip;
 module.exports.parseAway = parseAway;
+module.exports.isTransient = isTransient;
+module.exports.waitingSince = waitingSince;

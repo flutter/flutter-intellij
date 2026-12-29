@@ -40,7 +40,9 @@ jobs:
     # Don't run in forks.
     if: github.repository == 'flutter/flutter-intellij'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Room for the script to wait out a short GitHub outage (about 1.5 minutes of
+    # extra retries when listing PRs) before giving up.
+    timeout-minutes: 10
     steps:
       # Checks out the default branch only; no PR code is ever checked out or run.
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
