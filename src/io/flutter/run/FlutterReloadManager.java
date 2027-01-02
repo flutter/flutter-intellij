@@ -306,6 +306,7 @@ public class FlutterReloadManager implements Disposable {
       clearLastNotification();
 
       if (!app.isConnected()) {
+        app.cancelHotReloadState(previousAppState);
         Analytics.reportReloadOnSave(myProject, trigger, AnalyticsConstants.OUTCOME_SKIPPED_NOT_CONNECTED, null, null);
         return;
       }
