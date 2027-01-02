@@ -110,6 +110,13 @@ public class FlutterApp implements Disposable {
   private @Nullable Runnable myResume;
 
   private final AtomicReference<State> myState = new AtomicReference<>(State.STARTING);
+
+  /**
+   * The state to restore if an in-flight hot reload fails. Set by
+   * {@link #transitionStartingHotReload()} or {@link #performHotReload}.
+   */
+  private volatile @Nullable State myStateBeforeHotReload;
+
   private final EventDispatcher<FlutterAppListener> listenersDispatcher = EventDispatcher.create(FlutterAppListener.class);
 
   private final ObservatoryConnector myConnector;
@@ -330,11 +337,19 @@ public class FlutterApp implements Disposable {
 
     LocalHistory.getInstance().putSystemLabel(getProject(), "Flutter hot restart");
 
+    final State stateBeforeRestart = myState.get();
     changeState(State.RESTARTING);
 
     final CompletableFuture<DaemonApi.RestartResult> future =
       myDaemonApi.restartApp(myAppId, true, false, reason);
     future.thenAccept(result -> changeState(State.STARTED));
+    future.whenComplete((result, throwable) -> {
+      // On failure the app is still running; restore the state it had before
+      // the restart so it isn't stuck in RESTARTING.
+      if (throwable != null && getState() == State.RESTARTING) {
+        changeState(stateBeforeRestart == State.RESTARTING ? State.STARTED : stateBeforeRestart);
+      }
+    });
     future.thenRun(this::notifyAppRestarted);
     return future;
   }
@@ -359,6 +374,7 @@ public class FlutterApp implements Disposable {
     final State newState = State.RELOADING;
     final State oldState = myState.getAndSet(newState);
     if (oldState != newState) {
+      myStateBeforeHotReload = oldState;
       listenersDispatcher.getMulticaster().stateChanged(newState);
     }
     return oldState;
@@ -368,6 +384,7 @@ public class FlutterApp implements Disposable {
    * Cancel a hot reload state and restore the app's previous state (generally, `State.STARTED`).
    */
   public void cancelHotReloadState(@Nullable State previousState) {
+    myStateBeforeHotReload = null;
     if (previousState != null) {
       changeState(previousState);
     }
@@ -394,11 +411,28 @@ public class FlutterApp implements Disposable {
 
     LocalHistory.getInstance().putSystemLabel(getProject(), "hot reload #" + userReloadCount);
 
+    // If the caller didn't go through transitionStartingHotReload(), the state
+    // is still the pre-reload one; remember it so a failed reload can restore it.
+    final State stateBeforeReload = myState.get();
+    if (stateBeforeReload != State.RELOADING) {
+      myStateBeforeHotReload = stateBeforeReload;
+    }
     changeState(State.RELOADING);
 
     final CompletableFuture<DaemonApi.RestartResult> future =
       myDaemonApi.restartApp(myAppId, false, pauseAfterRestart, reason);
-    future.thenAccept(result -> changeState(State.STARTED));
+    future.thenAccept(result -> {
+      changeState(State.STARTED);
+      myStateBeforeHotReload = null;
+    });
+    future.whenComplete((result, throwable) -> {
+      // On failure the app is still running; restore the state it had before
+      // the reload so it isn't stuck in RELOADING and later saves aren't skipped.
+      if (throwable != null && getState() == State.RELOADING) {
+        changeState(myStateBeforeHotReload != null ? myStateBeforeHotReload : State.STARTED);
+        myStateBeforeHotReload = null;
+      }
+    });
     future.thenRun(this::notifyAppReloaded);
     return future;
   }
