@@ -402,7 +402,12 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
       final String singleLineVersion = lines.length > 0 ? lines[0] : "";
 
       OpenApiUtils.safeInvokeLater(() -> {
-        activeVersionProcess.compareAndSet(process, null);
+        // A newer version lookup may have started (and cancelled this process)
+        // while this one was running. Only apply the result if this process is
+        // still the active one, so stale output can't overwrite newer results.
+        if (!activeVersionProcess.compareAndSet(process, null)) {
+          return;
+        }
         fullVersionString = stdout;
         updateVersionTextIfCurrent(sdk, singleLineVersion);
       }, modalityState);
@@ -423,7 +428,7 @@ public class FlutterSettingsConfigurable implements SearchableConfigurable {
    */
   private void updateVersionTextIfCurrent(@NotNull FlutterSdk sdk, @NotNull String value) {
     final FlutterSdk current = FlutterSdk.forPath(getSdkPathText());
-    if (current == null) {
+    if (current == null || !current.getHomePath().equals(sdk.getHomePath())) {
       myVersionLabel.setText(" ");
     }
     else {
